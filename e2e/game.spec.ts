@@ -57,6 +57,24 @@ test("full round flow: clue -> guess -> reveal -> next round with alternating gi
     await expect(guesser.locator("#clue-box")).toContainText("banana");
     await expect(giver.locator("#giver-wait")).toBeVisible();
 
+    // while the other side guesses, the giver's target is covered; holding the dial opens a small hole
+    const spy = giver.locator("#game-dial .dial.spy");
+    await expect(spy).toHaveCount(1);
+    await expect(giver.locator("#giver-panel .badge")).toBeHidden();
+    const holeSize = () => spy.locator(".spy-ring").evaluate((el) => el.getBoundingClientRect().width);
+    expect(await holeSize()).toBeLessThan(1);
+    const spyBox = (await spy.locator(".dial-bar").boundingBox())!;
+    await giver.mouse.move(spyBox.x + spyBox.width * 0.3, spyBox.y + spyBox.height * 0.5);
+    await giver.mouse.down();
+    await expect.poll(holeSize).toBeGreaterThan(50);
+    await giver.mouse.move(spyBox.x + spyBox.width * 0.7, spyBox.y + spyBox.height * 0.5);
+    const hole = (await spy.locator(".spy-ring").boundingBox())!;
+    expect(Math.abs(hole.x + hole.width / 2 - (spyBox.x + spyBox.width * 0.7))).toBeLessThan(3);
+    await giver.mouse.up();
+    await expect.poll(holeSize).toBeLessThan(1);
+    // a guesser cannot peek, and has nothing to peek at
+    await expect(guesser.locator("#game-dial :is(.spy, .dial-target)")).toHaveCount(0);
+
     const dial = guesser.locator("#dial-bar");
     await dial.click({ position: { x: 350, y: 27 } });
     await guesser.click("#btn-lock");
@@ -222,10 +240,10 @@ test("leave buttons ask for confirmation before leaving", async ({ page }) => {
 
 test("version footer is displayed", async ({ page }: { page: Page }) => {
   await openHome(page, "Avi");
-  await expect(page.locator("#version")).toHaveText("2.2.0");
+  await expect(page.locator("#version")).toHaveText("2.3.0");
   const update = page.getByRole("button", { name: "Update version" });
   await expect(update).toBeVisible();
   await update.click();
   await page.waitForURL(/\?refresh=\d+$/);
-  await expect(page.locator("#version")).toHaveText("2.2.0");
+  await expect(page.locator("#version")).toHaveText("2.3.0");
 });

@@ -6,6 +6,8 @@ const CX = 200;
 const CY = 205;
 const FACE = 184;
 const TIP = 174;
+/** Wide enough for the bullseye and its number, too small for the whole target. */
+const SPY_R = 46;
 /* half-widths in dial units; they must follow pointsFor */
 const BANDS = [
   { pts: 1, half: 30, at: 25 },
@@ -36,8 +38,10 @@ export interface DialOptions {
   icon?: string;
   /** Only pass this when this player may know it: it ends up in the page. */
   target?: number;
-  /** closed: hidden behind the shutter. peek: the shutter opens as the dial appears. open: no shutter. */
-  shutter: "closed" | "peek" | "open";
+  /** closed: hidden behind the shutter. peek: the shutter opens as the dial appears. open: no shutter.
+      spy: closed, but holding a finger on it opens a small spyhole; needs `spyLabel`. */
+  shutter: "closed" | "peek" | "open" | "spy";
+  spyLabel?: string;
   guesses?: { value: number; icon: string; label: string }[];
 }
 
@@ -94,7 +98,14 @@ export const createDial = (o: DialOptions): Dial => {
     for (const r of [60, 88, 116, 144, 172]) shutter.append(svg("path", { class: "shutter-ring", d: `M${point(r, -90)} A${r} ${r} 0 0 1 ${point(r, 90)}` }));
     /* turn so that the side holding the target is uncovered last */
     shutter.style.setProperty("--open", `${(o.target ?? 50) >= 50 ? 180 : -180}deg`);
+    if (o.shutter === "spy") {
+      shutter.setAttribute("mask", `url(#${id}m)`);
+      root.append(svg("mask", { id: `${id}m`, maskUnits: "userSpaceOnUse", x: 0, y: 0, width: 400, height: 236 },
+        svg("rect", { width: 400, height: 236, fill: "#fff" }),
+        svg("g", { class: "spy-at" }, svg("circle", { class: "spy-hole", r: SPY_R, fill: "#000" }))));
+    }
     inside.append(shutter);
+    if (o.shutter === "spy") inside.append(svg("g", { class: "spy-at" }, svg("circle", { class: "spy-hole spy-ring", r: SPY_R })));
   }
   root.append(inside);
 
@@ -129,7 +140,53 @@ export const createDial = (o: DialOptions): Dial => {
     needle.dataset.value = String(Math.round(v));
   };
   if (o.needle !== undefined) setNeedle(o.needle);
+  if (o.shutter === "spy") bindSpyhole(el, bar, o.target ?? 50, o.spyLabel ?? "");
   return { el, bar, needle, target, setNeedle };
+};
+
+/** Hold a finger on the closed dial and a small hole follows it; letting go closes it. Silent on purpose. */
+const bindSpyhole = (el: HTMLElement, bar: HTMLElement, target: number, label: string): void => {
+  el.classList.add("spy");
+  const place = (x: number, y: number) =>
+    bar.querySelectorAll(".spy-at").forEach((g) => g.setAttribute("transform", `translate(${x.toFixed(1)} ${y.toFixed(1)})`));
+  const follow = (e: PointerEvent) => {
+    const r = bar.getBoundingClientRect();
+    const scale = 400 / r.width;
+    /* above the finger, which would cover it otherwise */
+    const lift = e.pointerType === "touch" ? 62 : 0;
+    place((e.clientX - r.left) * scale, Math.max(SPY_R / 2, Math.min(CY - 10, (e.clientY - r.top) * scale - lift)));
+  };
+  const show = (on: boolean) => el.classList.toggle("spying", on);
+  let pointer: number | null = null;
+  bar.addEventListener("pointerdown", (e) => {
+    if (pointer !== null || e.button !== 0) return;
+    pointer = e.pointerId;
+    bar.setPointerCapture(e.pointerId);
+    follow(e);
+    show(true);
+  });
+  bar.addEventListener("pointermove", (e) => { if (e.pointerId === pointer) follow(e); });
+  const end = (e: PointerEvent) => {
+    if (e.pointerId !== pointer) return;
+    pointer = null;
+    show(false);
+  };
+  bar.addEventListener("pointerup", end);
+  bar.addEventListener("pointercancel", end);
+  bar.addEventListener("contextmenu", (e) => e.preventDefault());
+
+  bar.tabIndex = 0;
+  bar.setAttribute("role", "button");
+  bar.setAttribute("aria-label", label);
+  bar.addEventListener("keydown", (e) => {
+    if (e.key !== " " && e.key !== "Enter") return;
+    e.preventDefault();
+    const a = (angle(target) * Math.PI) / 180;
+    place(CX + 128 * Math.sin(a), CY - 128 * Math.cos(a));
+    show(true);
+  });
+  bar.addEventListener("keyup", () => show(false));
+  bar.addEventListener("blur", () => show(false));
 };
 
 export const moveTarget = (dial: Dial, v: number): void => dial.target?.style.setProperty("--ang", `${angle(v)}deg`);

@@ -72,6 +72,7 @@ export const STRINGS: Record<string, { en: string; he: string }> = {
   "game-clue-hint": { en: "Give a clue that lands your teammate near the target:", he: "תנו רמז שינחית את השותף שלכם ליד המטרה:" },
   "clue-ph": { en: "e.g. “Sunday morning”", he: "למשל: “בוקר של יום ראשון”" },
   "btn-send": { en: "Send clue", he: "שלחו רמז" },
+  "spy-hint": { en: "👀 Target hidden. Hold and slide on the dial to peek", he: "👀 המטרה מוסתרת. החזיקו והחליקו על החוגה להצצה" },
   "giver-wait": { en: "Waiting for your teammate's guess…", he: "מחכים לניחוש של השותף…" },
   "guess-wait": { en: "Waiting for a clue…", he: "מחכים לרמז…" },
   "drag-hint": { en: "Turn the needle to where the target hides", he: "סובבו את המחט למקום שבו המטרה מתחבאת" },

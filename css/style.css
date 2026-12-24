@@ -329,6 +329,13 @@ html[dir="ltr"] .clue-from { rotate: 10deg; }
 .dial.opened .dial-shutter { animation: shutter-open .75s cubic-bezier(.7, 0, .3, 1) both; }
 @keyframes shutter-open { from { transform: none; } to { transform: rotate(var(--open)); } }
 
+/* the spyhole a clue giver opens by holding the closed dial; see bindSpyhole */
+.dial.spy .dial-bar { touch-action: none; cursor: zoom-in; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+.spy-hole { transform: scale(0); transition: transform .14s ease-in; }
+.spying .spy-hole { transform: none; transition: transform .28s var(--spring); }
+.spy-ring { fill: none; stroke: var(--ink); stroke-width: 6; }
+.spy-hint { text-align: center; }
+
 .dial-needle, .player-guess { transform: rotate(var(--ang)); }
 .dial-needle, .dial-needle .dial-tip { transition: transform .42s var(--spring); }
 .dragging .dial-needle, .dragging .dial-needle .dial-tip { transition: none; }

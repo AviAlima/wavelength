@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;600;800;900&display=swap">
-<link rel="stylesheet" href="css/style.css?v=2.2.0">
+<link rel="stylesheet" href="css/style.css?v=2.3.0">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌊</text></svg>">
 <script type="importmap">
 {
@@ -170,7 +170,10 @@
           </label>
           <button id="btn-send" class="btn primary" data-i18n="btn-send">Send clue</button>
         </div>
-        <p id="giver-wait" class="hint" hidden data-i18n="giver-wait">Waiting for your teammate's guess…</p>
+        <div id="giver-wait" hidden>
+          <p class="hint small-hint spy-hint" data-i18n="spy-hint">👀 Target hidden. Hold and slide on the dial to peek</p>
+          <p class="hint" data-i18n="giver-wait">Waiting for your teammate's guess…</p>
+        </div>
       </div>
 
       <div id="guess-panel">
@@ -270,6 +273,6 @@
     </div>
   </div>
 </div>
-<script type="module" src="js/game.js?v=2.2.0"></script>
+<script type="module" src="js/game.js?v=2.3.0"></script>
 </body>
 </html>

@@ -11,7 +11,7 @@ import { watchKeyboard } from "./keyboard.js";
 import { clueField, isTypingIn, typeIn } from "./clue-keyboard.js";
 import { usesPartyFlow, partyQuestionCount, configurePartyTransaction, joinPlayerTransaction, startPartyTransaction, sendPartyClueTransaction, lockPartyGuessTransaction, advancePartyTransaction, type ScoringMode } from "./party-logic.js";
 
-const VERSION = "2.2.0";
+const VERSION = "2.3.0";
 document.getElementById("version")!.textContent = VERSION;
 
 document.getElementById("btn-update-version")!.addEventListener("click", () => {
@@ -955,6 +955,10 @@ const clueBox = (text: string, avatar?: string) => {
 
 const dialLabel = () => t("Your guess", "הניחוש שלך");
 const myIcon = () => safeAvatar(roomData?.players[myPlayerId ?? ""]?.avatar);
+/** The clue giver's dial while others guess: a glance at the giver's screen must not give the target away. */
+const spyDial = (target: number): Dial => createDial({ target, shutter: "spy", spyLabel: t("Hold to peek at the target", "החזיקו כדי להציץ במטרה") });
+const spyHint = () => para("hint small-hint spy-hint", t("👀 Target hidden. Hold and slide on the dial to peek", "👀 המטרה מוסתרת. החזיקו והחליקו על החוגה להצצה"));
+
 const tickDial = () => { fx.tick(); stirWaves(0.12); };
 
 const waitingDots = () => div("waiting-dots", document.createElement("span"), document.createElement("span"), document.createElement("span"));
@@ -1234,7 +1238,7 @@ function renderParty() {
       const hint = document.createElement("p");
       hint.className = "hint";
       hint.textContent = d.phase === "clue" ? t("The target is secret. Your clue is on its way…", "המטרה סודית. עוד רגע מגיע הרמז…") : t("Watch who has locked their guess below.", "אפשר לראות למטה מי כבר נעל ניחוש.");
-      c.append(createDial({ target: giver ? r.target : undefined, shutter: giver ? "peek" : "closed" }).el, specLabels(r), hint);
+      c.append((giver ? spyDial(r.target) : createDial({ shutter: "closed" })).el, specLabels(r), ...(giver ? [spyHint()] : []), hint);
     }
     content.replaceChildren(c);
   }
@@ -1435,7 +1439,7 @@ function renderGuess() {
         title.id = "waiting-title";
         themeFor(it.left + it.right);
         setWaveSync(0);
-        const c = div("q-card", clueBox(it.clue, d.players[it.by]?.avatar), createDial({ target: it.target, shutter: "peek" }).el, specLabels(it), title, waitingDots());
+        const c = div("q-card", clueBox(it.clue, d.players[it.by]?.avatar), spyDial(it.target).el, specLabels(it), spyHint(), title, waitingDots());
         c.classList.add("waiting-card");
         return c;
       });
@@ -1556,12 +1560,12 @@ function renderGame() {
     resetRoundN = r.n;
   }
   const guessing = isGuesser && guessPhase;
-  const dialKey = `${r.n}:${revealPhase ? "reveal" : isGiver ? "giver" : guessing ? "guess" : "wait"}`;
+  const dialKey = `${r.n}:${revealPhase ? "reveal" : isGiver ? (cluePhase ? "giver" : "spy") : guessing ? "guess" : "wait"}`;
   if (dialKey !== shownDial) {
     shownDial = dialKey;
     themeFor(r.left + r.right);
     if (!revealPhase) setWaveSync(0);
-    const dial = createDial({
+    const dial = isGiver && guessPhase ? spyDial(r.target) : createDial({
       needle: revealPhase ? r.guess ?? 50 : guessing ? draftGuess : undefined,
       icon: safeAvatar(d.players[r.guesser].avatar),
       target: isGiver || revealPhase ? r.target : undefined,

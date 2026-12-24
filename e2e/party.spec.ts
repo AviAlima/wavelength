@@ -64,6 +64,7 @@ for (const mode of ["cooperative", "competitive"] as const) {
         await giver.click("#party-send");
         const guessers = pages.filter((page) => page !== giver);
         await expect(guessers[0].locator("#party-guess")).toBeVisible();
+        await expect(giver.locator("#party-content .dial.spy")).toHaveCount(1);
         await guessers[1].locator("#party-guess").focus();
         await guess(guessers[0], target);
         await expect(guessers[0].locator("#party-lock")).toBeDisabled();

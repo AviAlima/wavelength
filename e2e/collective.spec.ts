@@ -76,6 +76,7 @@ test("up-front flow: spectra one at a time, turns alternate, recap shows on both
     await expect(host.locator("#collect-list .q-card .clue-box")).toContainText("spicy");
     await expect(guest.locator("#waiting-title")).toHaveText("Avi is answering…");
     await expect(guest.locator(".waiting-dots span")).toHaveCount(3);
+    await expect(guest.locator("#collect-list .dial.spy")).toHaveCount(1);
 
     await lockGuess(host, 350);
 
