@@ -25,7 +25,7 @@ async function lockGuess(page: Page, x: number) {
   await card.locator("button.btn.primary").click();
 }
 
-test("up-front flow: spectra one at a time, turns alternate, review plays back on both screens", async ({ browser }) => {
+test("up-front flow: spectra one at a time, turns alternate, recap shows on both screens", async ({ browser }) => {
   const ctxHost = await browser.newContext();
   const ctxGuest = await browser.newContext();
   const host = await ctxHost.newPage();
@@ -86,26 +86,14 @@ test("up-front flow: spectra one at a time, turns alternate, review plays back o
     await expect(guest.locator("#waiting-title")).toHaveText("Avi is answering…");
     await lockGuess(host, 400);
 
-    // review — host-driven, one question at a time, no auto-advance
+    // the last result can be skipped; then one recap screen on both sides, continued by the host only
+    await host.getByRole("button", { name: "Continue" }).click();
     await expect(host.locator("#collect-title")).toHaveText("Review — how close were you?", { timeout: 15000 });
-    await expect(guest.locator("#collect-title")).toHaveText("Review — how close were you?");
-    await expect(host.locator("#collect-progress")).toHaveText("Review 1 of 3");
-    await expect(guest.locator("#collect-progress")).toHaveText("Review 1 of 3");
-    await expect(guest.getByRole("button", { name: "Next" })).toHaveCount(0);
-    await expect(guest.getByRole("button", { name: "Skip review" })).toHaveCount(0);
-
-    // stays put without the host
-    await host.waitForTimeout(4200);
-    await expect(host.locator("#collect-progress")).toHaveText("Review 1 of 3");
-    await expect(guest.locator("#collect-progress")).toHaveText("Review 1 of 3");
-
-    await host.getByRole("button", { name: "Next" }).click();
-    await expect(host.locator("#collect-progress")).toHaveText("Review 2 of 3");
-    await expect(guest.locator("#collect-progress")).toHaveText("Review 2 of 3");
-    await host.getByRole("button", { name: "Next" }).click();
-    await expect(host.locator("#collect-progress")).toHaveText("Review 3 of 3");
-    await expect(guest.locator("#collect-progress")).toHaveText("Review 3 of 3");
-    await host.getByRole("button", { name: "Finish review" }).click();
+    await expect(guest.locator("#collect-title")).toHaveText("Review — how close were you?", { timeout: 15000 });
+    await expect(host.locator(".recap-row")).toHaveCount(3);
+    await expect(guest.locator(".recap-row")).toHaveCount(3);
+    await expect(guest.getByRole("button", { name: "See results" })).toHaveCount(0);
+    await host.getByRole("button", { name: "See results" }).click();
 
     // summary with accumulated score matching the DB
     await expect(host.locator("#screen-summary")).toBeVisible({ timeout: 15000 });
@@ -189,14 +177,10 @@ test("skipping a spectrum deals a fresh one in its place — the question count 
     await expect(host.locator("#collect-progress")).toHaveText("Guessing 2 of 2");
     await lockGuess(host, 400);
 
-    // review covers all 3 — skipping replaced, never dropped
+    // the recap covers all 3 — skipping replaced, never dropped
     await expect(host.locator("#collect-title")).toHaveText("Review — how close were you?", { timeout: 15000 });
-    await expect(host.locator("#collect-progress")).toHaveText("Review 1 of 3");
-    await host.getByRole("button", { name: "Next" }).click();
-    await expect(host.locator("#collect-progress")).toHaveText("Review 2 of 3");
-    await host.getByRole("button", { name: "Next" }).click();
-    await expect(host.locator("#collect-progress")).toHaveText("Review 3 of 3");
-    await host.getByRole("button", { name: "Finish review" }).click();
+    await expect(host.locator(".recap-row")).toHaveCount(3);
+    await host.getByRole("button", { name: "See results" }).click();
 
     await expect(host.locator("#screen-summary")).toBeVisible({ timeout: 15000 });
     await expect(host.locator("#summary-round")).toContainText("3 questions played");
@@ -216,4 +200,66 @@ test("skipping a spectrum deals a fresh one in its place — the question count 
     await ctxHost.close();
     await ctxGuest.close();
   }
+});
+
+test("typing a clue survives the partner's updates; the score stays hidden until the target lands", async ({ browser }) => {
+  const ctxHost = await browser.newContext();
+  const ctxGuest = await browser.newContext();
+  const host = await ctxHost.newPage();
+  const guest = await ctxGuest.newPage();
+  const codes: string[] = [];
+
+  try {
+    await openHome(host, "Avi");
+    const code = await createRoom(host, null, { collective: true });
+    codes.push(code);
+    await host.fill("#qpr-input", "2");
+    await host.locator("#qpr-input").blur();
+    await openHome(guest, "Babi");
+    await joinRoom(guest, code);
+    await host.click("#btn-start");
+
+    const input = host.locator("#collect-list .q-card input");
+    await input.click();
+    await host.keyboard.type("half a");
+    const before = await input.elementHandle();
+    await sendClue(guest, "spicy");
+    await expect(guest.locator("#collect-done")).toContainText(/waiting for Avi/i);
+    await host.waitForTimeout(1000);
+    await host.keyboard.type(" clue");
+    await expect(input).toHaveValue("half a clue");
+    await expect(input).toBeFocused();
+    expect(await before!.evaluate((el) => el.isConnected)).toBe(true);
+    await host.keyboard.press("Enter");
+
+    await expect(host.locator("#collect-title")).toHaveText("Your turn — guess the targets", { timeout: 15000 });
+    const room = (await (await fetch(roomUrl(code))).json()).fields;
+    const items = Object.values(room.setup.mapValue.fields.q.mapValue.fields) as any[];
+    const target = num(items.find((it) => it.mapValue.fields.clue.stringValue === "spicy").mapValue.fields.target);
+    const bar = (await host.locator("#collect-list .dial-bar").boundingBox())!;
+    const y = bar.y + bar.height / 2;
+    await host.mouse.move(bar.x + bar.width / 2, y);
+    await host.mouse.down();
+    await host.mouse.move(bar.x + (bar.width * target) / 100, y, { steps: 5 });
+    await host.mouse.up();
+    await expect(host.locator("#collect-list .marker.arrow")).toHaveAttribute("data-value", String(target));
+    await host.locator("#collect-list .q-card .btn.primary").click();
+
+    await expect(host.locator("#collect-title")).toHaveText("How did you do?");
+    expect(await host.textContent("#collect-score")).toBe("0");
+    await expect(host.locator("#collect-list .points")).toHaveText("Bullseye! +4 points");
+    await expect(host.locator("#collect-score")).toHaveText("0 (+4)");
+  } finally {
+    for (const c of codes) await deleteRoom(c);
+    await ctxHost.close();
+    await ctxGuest.close();
+  }
+});
+
+test("mute is remembered across reloads", async ({ page }) => {
+  await openHome(page, "Avi");
+  await page.locator("#screen-home .sound-btn").click();
+  await expect(page.locator("#screen-home .sound-btn")).toHaveAttribute("aria-label", "Turn sound on");
+  await page.reload();
+  await expect(page.locator("#screen-home .sound-btn")).toHaveAttribute("aria-label", "Turn sound on");
 });

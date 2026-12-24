@@ -105,7 +105,23 @@ input:focus { outline: none; border-color: var(--accent); }
   color: var(--text);
   background: var(--card2);
 }
-.btn:active { transform: scale(.98); }
+.btn, .lang-btn, .sound-btn {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform .18s cubic-bezier(.3, 1.6, .5, 1), filter .15s, opacity .2s;
+}
+.btn:not(:disabled):active, .lang-btn:active, .sound-btn:active { transform: scale(.95); filter: brightness(1.15); transition-duration: .04s; }
+.btn.busy { position: relative; overflow: hidden; }
+.btn.busy::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, .28) 50%, transparent 80%);
+  animation: shimmer .9s linear infinite;
+}
+@keyframes shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 .btn.primary { background: linear-gradient(90deg, #0ea5e9, #6366f1); color: #fff; }
 .btn.ghost { background: transparent; border: 1px solid #2a3650; color: var(--muted); margin-top: 10px; }
 button:disabled { opacity: .5; }
@@ -206,7 +222,7 @@ h2 { margin: 18px 0 12px; font-size: 18px; }
 .dial { position: relative; }
 .dial-bar {
   position: relative;
-  height: 54px;
+  height: 60px;
   border-radius: 999px;
   background: linear-gradient(90deg, #0ea5e9, #7c3aed 55%, #f59e0b);
   touch-action: none;
@@ -224,10 +240,10 @@ h2 { margin: 18px 0 12px; font-size: 18px; }
   transform: translateX(-50%);
 }
 
-.marker { position: absolute; top: 50%; transform: translate(-50%, -50%); pointer-events: none; }
+.marker { position: absolute; top: 50%; translate: -50% -50%; pointer-events: none; }
 .marker.arrow {
-  width: 34px;
-  height: 34px;
+  width: 42px;
+  height: 42px;
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 3px 10px rgba(0, 0, 0, .5);
@@ -235,7 +251,7 @@ h2 { margin: 18px 0 12px; font-size: 18px; }
 .marker.arrow::before {
   content: "";
   position: absolute;
-  inset: 11px;
+  inset: 14px;
   border-radius: 50%;
   background: #0f172a;
 }
@@ -353,3 +369,139 @@ input.input-error { border-color: #f87171; }
 }
 .modal[hidden] { display: none; }
 .modal-card { width: 100%; max-width: 380px; text-align: center; }
+
+/* ---------- game feel ---------- */
+
+/* each line takes its direction from its own text, so Hebrew punctuation and numbers land in the right place */
+p, h2, .clue-box, .recap-head span { unicode-bidi: plaintext; }
+
+.sound-btn {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid #2a3650;
+  background: var(--card2);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.lang-toggle .sound-btn { margin-inline-end: auto; }
+.game-header .sound-btn { margin-inline: auto 10px; }
+
+/* cards: the next one springs in while the previous one slides away */
+#collect-list { position: relative; }
+.enter { animation: enter .38s cubic-bezier(.2, 1.2, .35, 1) both; }
+@keyframes enter {
+  from { opacity: 0; transform: translateX(44px) scale(.97); }
+  to { opacity: 1; transform: none; }
+}
+.q-ghost {
+  position: absolute;
+  inset: 0 0 auto 0;
+  background: var(--card2);
+  border: 1px solid #2a3650;
+  border-radius: 12px;
+  padding: 14px;
+  pointer-events: none;
+  animation: leave .22s ease-in both;
+}
+@keyframes leave { to { opacity: 0; transform: translateX(-60px) scale(.96); } }
+#app { overflow-x: clip; }
+
+#clue-box, #giver-panel, #guess-panel, #guess-dial, #reveal-panel, #collect-done { animation: rise .3s ease both; }
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+
+/* arrow: glides to a tap, follows a drag exactly */
+.dial { transition: margin .2s; }
+.dial.guessing, .q-card .dial.guessing { margin-top: 50px; }
+.dial.guessing .dial-bar { cursor: grab; }
+.dial.guessing .marker.arrow { transition: left .22s cubic-bezier(.2, 1.3, .4, 1), scale .15s; }
+.dial.guessing .dragging { cursor: grabbing; }
+.dial.guessing .dragging .marker.arrow { transition: scale .15s; scale: 1.2; }
+.dial.guessing .marker.arrow::after {
+  content: attr(data-value);
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 40px;
+  padding: 4px 8px;
+  border-radius: 10px;
+  background: #fff;
+  color: #0f172a;
+  font-size: 16px;
+  font-weight: 800;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* scoring zones */
+.zones { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none; }
+.zones-band { position: absolute; top: 0; bottom: 0; width: 100%; transform: translateX(-50%); }
+.zones i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  translate: -50% 0;
+  background: rgba(255, 255, 255, .2);
+  animation: zone .4s cubic-bezier(.2, 1.4, .4, 1) both;
+}
+.zones i:nth-child(1) { animation-delay: .18s; }
+.zones i:nth-child(2) { animation-delay: .12s; }
+.zones i:nth-child(3) { animation-delay: .06s; }
+.zones i:nth-child(4) { background: rgba(52, 211, 153, .75); }
+@keyframes zone { from { transform: scaleX(0); opacity: 0; } to { transform: none; opacity: 1; } }
+
+.marker.land { animation: land .5s cubic-bezier(.2, 1.6, .4, 1); }
+@keyframes land { from { scale: 1.9; } to { scale: 1; } }
+
+.points, .hero { min-height: 1.3em; text-align: center; font-variant-numeric: tabular-nums; }
+[data-pts="0"] { color: var(--muted); }
+[data-pts="1"] { color: var(--accent); }
+[data-pts="2"] { color: #a78bfa; }
+[data-pts="3"] { color: var(--accent2); }
+[data-pts="4"] { color: var(--ok); }
+.pop { animation: pop .45s cubic-bezier(.2, 1.7, .4, 1) both; }
+@keyframes pop { from { opacity: 0; transform: scale(.4); } to { opacity: 1; transform: none; } }
+.score-chip b { display: inline-block; }
+.bump { animation: bump .4s cubic-bezier(.2, 1.6, .4, 1); }
+@keyframes bump { 40% { transform: scale(1.35); color: var(--ok); } }
+
+.q-pts, #reveal-delta { font-size: 15px; font-weight: 600; text-align: center; color: var(--muted); }
+.q-card .card-actions, .q-pts, #reveal-delta { transition: opacity .25s; }
+.card-actions.await, .await { opacity: 0; pointer-events: none; }
+
+/* Continue fills up while the automatic advance counts down */
+.btn.timed { position: relative; overflow: hidden; background: #26324b; isolation: isolate; }
+.btn.timed::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(90deg, #0ea5e9, #6366f1);
+  transform-origin: left;
+  animation: fill var(--wait, 4s) linear both;
+}
+@keyframes fill { from { transform: scaleX(0); } to { transform: none; } }
+
+.recap-row { padding: 12px 0; border-bottom: 1px solid #2a3650; animation: rise .35s ease both; animation-delay: calc(var(--i) * 70ms); }
+.recap-row .dial { margin: 6px 0 4px; }
+.recap-row .dial-bar { height: 34px; cursor: default; }
+.recap-row .marker { scale: .65; }
+.recap-row .spec-labels { font-size: 13px; margin-bottom: 4px; color: var(--muted); }
+.recap-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 6px; font-size: 16px; }
+.recap-head span { overflow-wrap: anywhere; }
+.recap-pts { font-size: 20px; }
+.recap .card-actions { position: sticky; bottom: 12px; }
+
+.hero { font-size: 64px; font-weight: 900; line-height: 1; margin: 12px 0; color: var(--ok); }
+#screen-summary .card { text-align: center; }
+
+.confetti { position: fixed; z-index: 60; width: 9px; height: 13px; border-radius: 2px; pointer-events: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0s !important; transition-duration: .01ms !important; }
+  .waiting-dots span, .btn.busy::after { animation: none; }
+}

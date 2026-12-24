@@ -58,7 +58,8 @@ test("full round flow: clue -> guess -> reveal -> next round with alternating gi
     await guesser.click("#btn-lock");
 
     await expect(guesser.locator("#reveal-panel")).toBeVisible();
-    await expect(host.locator("#reveal-panel")).toBeVisible();
+    // the guesser's screen updates before the server does; the giver's proves the guess was saved
+    await expect(giver.locator("#reveal-panel")).toBeVisible();
     await expect(guesser.locator("#reveal-clue")).toContainText("banana");
     await expect(guesser.locator("#reveal-points")).toBeVisible();
 
@@ -213,5 +214,5 @@ test("leave buttons ask for confirmation before leaving", async ({ page }) => {
 
 test("version footer is displayed", async ({ page }: { page: Page }) => {
   await openHome(page, "Avi");
-  await expect(page.locator("#version")).toHaveText("1.17.0");
+  await expect(page.locator("#version")).toHaveText("1.18.0");
 });

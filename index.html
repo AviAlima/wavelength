@@ -21,6 +21,7 @@
   <section id="screen-home" class="screen">
     <div class="card">
       <div class="lang-toggle" id="lang-toggle" role="group" aria-label="Language">
+        <button class="sound-btn" type="button"></button>
         <button id="lang-he" class="lang-btn active" type="button">עברית</button>
         <button id="lang-en" class="lang-btn" type="button">English</button>
       </div>
@@ -84,10 +85,12 @@
   <section id="screen-game" class="screen" hidden>
     <header class="game-header">
       <div class="code-chip small">#<span id="game-code"></span></div>
+      <button class="sound-btn" type="button"></button>
       <div class="score-chip"><span data-i18n="score">Score</span> <b id="score">0</b> <span id="sync-dot" class="sync-dot"></span></div>
     </header>
     <div class="card game-card">
       <p class="round-info"><span data-i18n="q-label">Question</span> <span id="round-num">1</span> <span class="sep">•</span> <span data-i18n="round-label">Round</span> <span id="round-group">1</span> <span class="sep">•</span> <span id="round-info"></span></p>
+      <div id="game-question">
       <div id="clue-box" class="clue-box" hidden>“<span id="clue-text"></span>”</div>
 
       <div class="spectrum">
@@ -102,11 +105,13 @@
         </div>
       </div>
 
+      </div>
+
       <div id="giver-panel">
         <div id="clue-input-wrap">
           <p class="hint"><span id="target-badge" class="badge"></span><span data-i18n="game-clue-hint"> Give a clue that lands your teammate near the target:</span></p>
           <label class="field">
-            <input id="clue-input" placeholder="e.g. “Sunday morning”" data-i18n-ph="clue-ph" maxlength="60" autocomplete="off">
+            <input id="clue-input" enterkeyhint="send" placeholder="e.g. “Sunday morning”" data-i18n-ph="clue-ph" maxlength="60" autocomplete="off">
           </label>
           <button id="btn-send" class="btn primary" data-i18n="btn-send">Send clue</button>
         </div>
@@ -116,15 +121,15 @@
       <div id="guess-panel">
         <p id="guess-wait" class="hint" data-i18n="guess-wait">Waiting for a clue…</p>
         <div id="guess-dial" hidden>
-          <p class="hint"><span data-i18n="drag-hint">Drag the arrow to where the target is:</span> <b id="guess-value">50</b></p>
+          <p class="hint"><span data-i18n="drag-hint">Drag the arrow to where the target is:</span></p>
           <button id="btn-lock" class="btn primary" data-i18n="btn-lock">Lock guess</button>
         </div>
       </div>
 
       <div id="reveal-panel" hidden>
         <p class="hint" id="reveal-clue-line"><span data-i18n="reveal-clue-label">Clue:</span> “<b id="reveal-clue"></b>”</p>
-        <p class="hint" id="reveal-delta"></p>
         <p class="points" id="reveal-points"></p>
+        <p class="hint" id="reveal-delta"></p>
         <button id="btn-next" class="btn primary">Next round</button>
       </div>
 
@@ -135,6 +140,7 @@
   <section id="screen-collect" class="screen" hidden>
     <header class="game-header">
       <div class="code-chip small">#<span id="collect-code"></span></div>
+      <button class="sound-btn" type="button"></button>
       <div class="score-chip"><span data-i18n="score">Score</span> <b id="collect-score">0</b></div>
     </header>
     <div class="card game-card">
@@ -150,6 +156,7 @@
   <section id="screen-summary" class="screen" hidden>
     <div class="card">
       <h2 id="summary-title">Round complete!</h2>
+      <p class="hero" id="summary-hero" aria-hidden="true"></p>
       <p class="hint" id="summary-round"></p>
       <p class="points" id="summary-total"></p>
       <button id="btn-continue" class="btn primary" hidden data-i18n="btn-continue">Continue playing</button>

@@ -46,6 +46,8 @@ export const STRINGS: Record<string, { en: string; he: string }> = {
   "lobby-note": { en: "Waiting for the host to start the game…", he: "מחכים שהמארח יתחיל את המשחק…" },
   "rules-hint": { en: "Clue givers alternate every question. Guess within 6 of the target = 4 pts, 12 = 3, 20 = 2, 30 = 1.", he: "נותן הרמז מתחלף בכל שאלה. ניחוש במרחק עד 6 מהמטרה = 4 נקודות, עד 12 = 3, עד 20 = 2, עד 30 = 1." },
   "btn-leave": { en: "Leave party", he: "עזיבת משחק" },
+  "invite-copied": { en: "Invite copied to the clipboard.", he: "ההזמנה הועתקה ללוח." },
+  "invite-fallback": { en: "Copy this invite:", he: "העתיקו את ההזמנה:" },
   score: { en: "Score", he: "ניקוד" },
   "q-label": { en: "Question", he: "שאלה" },
   "round-label": { en: "Round", he: "סיבוב" },
