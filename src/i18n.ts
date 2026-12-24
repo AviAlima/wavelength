@@ -74,7 +74,7 @@ export const STRINGS: Record<string, { en: string; he: string }> = {
   "btn-send": { en: "Send clue", he: "שלחו רמז" },
   "giver-wait": { en: "Waiting for your teammate's guess…", he: "מחכים לניחוש של השותף…" },
   "guess-wait": { en: "Waiting for a clue…", he: "מחכים לרמז…" },
-  "drag-hint": { en: "Drag the arrow to where the target is:", he: "גררו את החץ למקום שבו המטרה:" },
+  "drag-hint": { en: "Turn the needle to where the target hides", he: "סובבו את המחט למקום שבו המטרה מתחבאת" },
   "btn-lock": { en: "Lock guess", he: "נעילת ניחוש" },
   "reveal-clue-label": { en: "Clue:", he: "רמז:" },
   "btn-leave-game": { en: "Leave party", he: "עזיבת משחק" },

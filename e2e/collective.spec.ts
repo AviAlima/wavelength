@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { createRoom, joinRoom, deleteRoom, openHome, roomUrl } from "./helpers";
+import { createRoom, joinRoom, deleteRoom, openHome, roomUrl, dialPoint } from "./helpers";
 
 const num = (v: Record<string, string> | undefined): number =>
   Number(v?.doubleValue ?? v?.integerValue);
@@ -50,7 +50,7 @@ test("up-front flow: spectra one at a time, turns alternate, recap shows on both
     // clue stage — one spectrum at a time, secret target marked
     await expect(host.locator("#collect-progress")).toHaveText("Spectrum 1 of 2 — write a clue");
     await expect(host.locator("#collect-status")).toHaveAttribute("data-tone", "action");
-    await expect(host.locator("#collect-list .q-card .marker.target")).toHaveCount(1);
+    await expect(host.locator("#collect-list .q-card .dial-target")).toHaveCount(1);
     await expect(host.locator("#collect-list .q-card .badge")).toHaveText(/Target: \d+/);
     const guestClue = guest.locator("#collect-list .q-card input");
     await guestClue.fill("spicy");
@@ -267,12 +267,15 @@ test("typing a clue survives the partner's updates; the score stays hidden until
     const items = Object.values(room.setup.mapValue.fields.q.mapValue.fields) as any[];
     const target = num(items.find((it) => it.mapValue.fields.clue.stringValue === "spicy").mapValue.fields.target);
     const bar = (await host.locator("#collect-list .dial-bar").boundingBox())!;
-    const y = bar.y + bar.height / 2;
-    await host.mouse.move(bar.x + bar.width / 2, y);
+    const start = dialPoint(bar, 50);
+    const aim = dialPoint(bar, target);
+    /* the target must not be in the guesser's page before the reveal */
+    await expect(host.locator("#collect-list .dial-target")).toHaveCount(0);
+    await host.mouse.move(bar.x + start.x, bar.y + start.y);
     await host.mouse.down();
-    await host.mouse.move(bar.x + (bar.width * target) / 100, y, { steps: 5 });
+    await host.mouse.move(bar.x + aim.x, bar.y + aim.y, { steps: 5 });
     await host.mouse.up();
-    await expect(host.locator("#collect-list .marker.arrow")).toHaveAttribute("data-value", String(target));
+    await expect(host.locator("#collect-list .dial-needle")).toHaveAttribute("data-value", String(target));
     await host.locator("#collect-list .q-card .btn.primary").click();
 
     await expect(host.locator("#collect-title")).toHaveText("How did you do?");
@@ -281,6 +284,33 @@ test("typing a clue survives the partner's updates; the score stays hidden until
     await expect(host.locator("#collect-score")).toHaveText("0 (+4)");
   } finally {
     for (const c of codes) await deleteRoom(c);
+    await ctxHost.close();
+    await ctxGuest.close();
+  }
+});
+
+test("a reaction floats up on the other player's screen without disturbing their typing", async ({ browser }) => {
+  const ctxHost = await browser.newContext();
+  const ctxGuest = await browser.newContext();
+  const host = await ctxHost.newPage();
+  const guest = await ctxGuest.newPage();
+  let code: string | undefined;
+  try {
+    await openHome(host, "Avi");
+    code = await createRoom(host, null, { collective: true });
+    await openHome(guest, "Babi");
+    await joinRoom(guest, code);
+    await host.click("#btn-start");
+    const input = guest.locator("#collect-list .q-card input");
+    await input.fill("half a");
+    const floated = guest.waitForSelector(".reaction");
+    await host.locator("#screen-collect .react-btn", { hasText: "🔥" }).click();
+    expect(await (await floated).textContent()).toContain("🔥");
+    await expect(host.locator(".reaction")).toHaveCount(0, { timeout: 5000 });
+    await expect(input).toHaveValue("half a");
+    await expect(input).toBeFocused();
+  } finally {
+    if (code) await deleteRoom(code);
     await ctxHost.close();
     await ctxGuest.close();
   }

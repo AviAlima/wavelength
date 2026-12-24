@@ -3,6 +3,13 @@ import { expect, type Page } from "@playwright/test";
 export const roomUrl = (code: string) =>
   `https://firestore.googleapis.com/v1/projects/wavelength-pal/databases/(default)/documents/rooms/${code}`;
 
+/** Where to touch the dial for a value from 0 to 100, relative to its box. */
+export function dialPoint(box: { width: number }, value: number) {
+  const scale = box.width / 400;
+  const a = ((value - 50) * 1.8 * Math.PI) / 180;
+  return { x: (200 + 130 * Math.sin(a)) * scale, y: (205 - 130 * Math.cos(a)) * scale };
+}
+
 export async function deleteRoom(code: string) {
   await fetch(roomUrl(code), { method: "DELETE" });
 }

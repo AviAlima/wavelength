@@ -40,6 +40,7 @@ export interface RoomData {
   maxPlayers?: number;
   scoringMode?: import("./party-logic.js").ScoringMode;
   party?: import("./party-logic.js").PartyState;
+  react?: { id: string; by: string; emoji: string };
 }
 
 export interface SetupItem {

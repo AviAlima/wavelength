@@ -52,6 +52,33 @@ const play = (...tones: Tone[]): void => {
   }
 };
 
+let noiseBuffer: AudioBuffer | null = null;
+
+/** Filtered noise: drum hits and the rush of the shutter. */
+const noise = (at: number, dur: number, vol: number, from: number, to = from): void => {
+  if (muted || !ctx || ctx.state !== "running" || document.hidden) return;
+  if (!noiseBuffer) {
+    noiseBuffer = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+    const data = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  }
+  const start = ctx.currentTime + at;
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuffer;
+  src.loop = true;
+  const filter = ctx.createBiquadFilter();
+  filter.type = "bandpass";
+  filter.frequency.setValueAtTime(from, start);
+  filter.frequency.exponentialRampToValueAtTime(to, start + dur);
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.0001, start);
+  gain.gain.exponentialRampToValueAtTime(vol, start + Math.min(0.02, dur / 3));
+  gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+  src.connect(filter).connect(gain).connect(ctx.destination);
+  src.start(start);
+  src.stop(start + dur + 0.02);
+};
+
 const buzz = (pattern: number | number[]): void => {
   try {
     navigator.vibrate?.(pattern);
@@ -68,7 +95,11 @@ const RESULT_TONES: Tone[][] = [
   arpeggio([392, 440], 0.1, 0.18),
   arpeggio([440, 554], 0.1, 0.22),
   arpeggio([523, 659, 784], 0.09, 0.26),
-  arpeggio([523, 659, 784, 1047, 1319], 0.08, 0.4),
+  [
+    ...arpeggio([523, 659, 784, 1047, 1319, 1568], 0.07, 0.45),
+    ...[523, 659, 784, 1047].map((freq) => ({ freq, at: 0.46, dur: 1.1, vol: 0.09, type: "triangle" as const })),
+    { freq: 131, at: 0.46, dur: 0.9, vol: 0.2 },
+  ],
 ];
 const RESULT_BUZZ: (number | number[])[] = [60, 25, [25, 40, 25], [25, 40, 40], [30, 40, 30, 40, 90]];
 
@@ -78,7 +109,16 @@ export const fx = {
   swap: () => play({ freq: 240, to: 520, dur: 0.14, vol: 0.05 }),
   join: () => { play(...arpeggio([523, 784], 0.1, 0.2)); buzz([20, 40, 20]); },
   turn: () => { play(...arpeggio([659, 880], 0.12, 0.2)); buzz([30, 50, 30]); },
-  sweep: (ms: number) => play({ freq: 180, to: 720, dur: ms / 1000, vol: 0.07, type: "triangle" }),
+  /** Drum roll that swells until the shutter opens. */
+  drum: (ms: number) => {
+    const hits = Math.floor(ms / 50);
+    for (let i = 0; i < hits; i++) noise(i * 0.05, 0.06, 0.05 + 0.2 * (i / hits) ** 2, 220);
+    play({ freq: 70, to: 110, dur: ms / 1000, vol: 0.16, type: "triangle" });
+    buzz(Array.from({ length: Math.floor(ms / 80) }, (_, i) => (i % 2 ? 50 : 12)));
+  },
+  open: (ms: number) => { noise(0, ms / 1000, 0.3, 300, 2600); play({ freq: 160, to: 640, dur: ms / 1000, vol: 0.08, type: "triangle" }); },
+  slam: () => { noise(0, 0.25, 0.4, 160, 80); play({ freq: 150, to: 45, dur: 0.35, vol: 0.3 }); buzz([20, 30, 40]); },
+  react: () => { play({ freq: 420, to: 900, dur: 0.12, vol: 0.08 }); buzz(12); },
   result: (pts: number) => { play(...RESULT_TONES[pts]); buzz(RESULT_BUZZ[pts]); },
   fanfare: () => { play(...arpeggio([523, 659, 784, 1047], 0.12, 0.45)); buzz([40, 50, 90]); },
 };
@@ -105,7 +145,7 @@ export const countUp = (el: HTMLElement, to: number, fmt: (n: number) => string,
   requestAnimationFrame(frame);
 };
 
-const CONFETTI_COLORS = ["#38bdf8", "#f472b6", "#a78bfa", "#fbbf24", "#34d399"];
+const CONFETTI_COLORS = ["#ffd23f", "#ff4f8b", "#2ee6c0", "#fff4dc", "#ff8a4c", "#55c8ff"];
 
 /** Burst from the centre of `origin`; every piece removes itself. */
 export const confetti = (origin: HTMLElement, count = 44): void => {

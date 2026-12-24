@@ -5,9 +5,11 @@ import { pointsFor, startGameTransaction, nextRoundTransaction, continueTransact
 import { CATEGORIES, SPECTRA_BY_CATEGORY, CATEGORY_HE } from "./spectra.js";
 import { getLang, setLang, t, langLabel, applyStaticLang } from "./i18n.js";
 import { fx, unlockAudio, isMuted, setMuted, reducedMotion, replay, countUp, confetti } from "./fx.js";
+import { createDial, bindDial, swingNeedle, moveTarget, type Dial } from "./dial.js";
+import { themeFor, homeTheme, setWaveSync, stirWaves, bigMoment, flash, intro, toast, clearOverlays, flyPoints, floatReaction } from "./stage.js";
 import { usesPartyFlow, partyQuestionCount, configurePartyTransaction, joinPlayerTransaction, startPartyTransaction, sendPartyClueTransaction, lockPartyGuessTransaction, advancePartyTransaction, type ScoringMode } from "./party-logic.js";
 
-const VERSION = "1.22.0";
+const VERSION = "2.0.0";
 document.getElementById("version")!.textContent = VERSION;
 
 document.getElementById("btn-update-version")!.addEventListener("click", () => {
@@ -101,6 +103,10 @@ let seenAnswer: string | null = null;
 let revealUntil = 0;
 let shownRound = "";
 let shownSummary = "";
+let shownIntro: string | null = null;
+let seenReaction: string | null = null;
+let streak = 0;
+let streakId = "";
 let pendingSkip: { code: string; pid: string; key: string; startedAt: number; idx: number; button: HTMLButtonElement } | null = null;
 
 const ref = () => doc(db, "rooms", roomCode!);
@@ -109,9 +115,10 @@ const show = (name: string) => {
   if (!screens[name].hidden) return;
   for (const [k, el] of Object.entries(screens)) el.hidden = k !== name;
   resetView();
+  if (name === "home" || name === "lobby") homeTheme();
+  setWaveSync(name === "home" || name === "lobby" ? 0.35 : 0);
   window.scrollTo(0, 0);
 };
-const setPos = (el: HTMLElement, val: number) => { el.style.left = `${val}%`; };
 const setTurnStatus = (id: string, tone: "action" | "waiting" | "success", text: string) => {
   const el = $(id);
   el.className = `turn-status ${tone}`;
@@ -130,7 +137,8 @@ const AVATARS = [
   { icon: "🤖", en: "Robot", he: "רובוט" },
 ];
 const safeAvatar = (icon?: string) => AVATARS.find((avatar) => avatar.icon === icon)?.icon ?? AVATARS[0].icon;
-let myAvatar = safeAvatar(localStorage.getItem("wave_avatar") ?? undefined);
+/* first visit: a random face, so friends rarely start out as twins */
+let myAvatar = safeAvatar(localStorage.getItem("wave_avatar") ?? AVATARS[Math.floor(Math.random() * AVATARS.length)].icon);
 
 function renderAvatarPicker() {
   const picker = $("avatar-picker");
@@ -153,6 +161,29 @@ function renderAvatarPicker() {
   });
 }
 renderAvatarPicker();
+
+/* the home dial is a toy: land on the bullseye and it moves somewhere else */
+{
+  let aim = 50;
+  let target = 68;
+  const hero = createDial({ needle: aim, target, shutter: "open" });
+  $("home-dial").append(hero.el);
+  bindDial(hero, {
+    enabled: () => true,
+    onTick: () => { fx.tick(); stirWaves(0.12); },
+    onMove: (v) => { aim = v; hero.el.classList.add("touched"); hero.setNeedle(v); },
+    onRelease: () => {
+      const pts = pointsFor(target, aim);
+      if (pts < 4) return;
+      fx.result(pts);
+      confetti(hero.el);
+      setTimeout(() => {
+        target = (target + 25 + Math.floor(Math.random() * 45)) % 90 + 5;
+        moveTarget(hero, target);
+      }, 700);
+    },
+  });
+}
 
 const nickInput = $("nick-input") as HTMLInputElement;
 nickInput.value = localStorage.getItem("wave_nick") || "";
@@ -328,6 +359,8 @@ function openRoom(code: string) {
       draftGuesses = {};
     }
     trackAnswer(roomData);
+    trackReaction(roomData);
+    trackIntro(roomData);
     render();
   });
 }
@@ -359,6 +392,11 @@ async function leaveRoom(remoteClosed = false) {
   revealUntil = 0;
   shownRound = "";
   shownSummary = "";
+  shownIntro = null;
+  seenReaction = null;
+  streak = 0;
+  streakId = "";
+  clearOverlays();
   show("home");
   if (!remoteClosed && departingCode && departingData && departingId) {
     try {
@@ -493,7 +531,75 @@ function render() {
   }
 }
 
-const REVEAL_MS = 4000;
+/* ---------- reactions and round intro ---------- */
+
+const REACTIONS = ["😂", "🔥", "🤯", "👏", "🙈"];
+let lastSent = 0;
+
+const sendReaction = (emoji: string) => {
+  if (!roomData || !myPlayerId || !REACTIONS.includes(emoji) || Date.now() - lastSent < 500) return;
+  lastSent = Date.now();
+  const id = uid();
+  seenReaction = id;
+  fx.react();
+  floatReaction(emoji, safeAvatar(roomData.players[myPlayerId]?.avatar));
+  /* a lost reaction is not worth an error message */
+  updateDoc(ref(), { react: { id, by: myPlayerId, emoji } }).catch(() => {});
+};
+
+document.querySelectorAll<HTMLElement>(".reactions").forEach((bar) => REACTIONS.forEach((emoji) => {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "react-btn";
+  b.textContent = emoji;
+  b.addEventListener("click", () => sendReaction(emoji));
+  bar.append(b);
+}));
+
+const trackReaction = (d: RoomData) => {
+  const id = d.react?.id ?? "";
+  const first = seenReaction === null;
+  if (id === seenReaction) return;
+  /* our own reaction already floated; an older one may still echo back before the write lands */
+  const mine = d.react?.by === myPlayerId;
+  seenReaction = id;
+  if (first || !id || mine || !REACTIONS.includes(d.react!.emoji)) return;
+  fx.react();
+  floatReaction(d.react!.emoji, safeAvatar(d.players[d.react!.by]?.avatar));
+};
+
+const roundNumber = (d: RoomData): number =>
+  d.party ? Math.ceil(d.party.n / partyQuestionCount(d))
+    : d.collective ? d.group ?? 1
+      : Math.max(1, Math.ceil((d.round?.n ?? 1) / roundQuestionCount(d)));
+
+/** Players fly in when a round starts, but not when someone reloads in the middle of one. */
+const trackIntro = (d: RoomData) => {
+  const id = d.phase === "lobby" || d.phase === "summary" ? "between" : `round:${roundNumber(d)}`;
+  const starting = shownIntro === "between" && id !== "between";
+  shownIntro = id;
+  if (!starting) return;
+  streak = 0;
+  intro(Object.values(d.players).map((p) => safeAvatar(p.avatar)), t(`Round ${roundNumber(d)}`, `סיבוב ${roundNumber(d)}`));
+  setTimeout(fx.slam, 380);
+};
+
+/** Everyone's faces in the header; whoever we are waiting for stands out. */
+const renderCast = (id: string, d: RoomData, active: string[]) => {
+  const box = $(id);
+  const key = JSON.stringify([Object.values(d.players).map((p) => [p.id, p.avatar]), active]);
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.replaceChildren(...Object.values(d.players).map((p) => {
+    const face = document.createElement("span");
+    face.className = `cast-face${active.includes(p.id) ? " active" : ""}`;
+    face.textContent = safeAvatar(p.avatar);
+    face.title = p.name;
+    return face;
+  }));
+};
+
+const REVEAL_MS = 5500;
 
 /* questions are answered in order, so the last answered one is the latest */
 const latestAnswer = (d: RoomData): { key: string; it: SetupItem } | null => {
@@ -627,6 +733,45 @@ function renderLobby() {
   }
 }
 
+const syncTitle = (pct: number): string =>
+  pct >= 90 ? t("Mind readers 🔮", "קוראי מחשבות 🔮")
+    : pct >= 70 ? t("On the same wavelength 🌊", "על אותו גל 🌊")
+      : pct >= 45 ? t("Getting in tune 🎧", "מתחילים להתכוונן 🎧")
+        : pct >= 20 ? t("Bad reception 📻", "קליטה חלשה 📻")
+          : t("Different planets 🪐", "כל אחד בכוכב אחר 🪐");
+
+let summaryShown = "";
+
+/** The dial as a sync meter: how much of the round's possible score was made. */
+const renderSyncMeter = (key: string, pct: number) => {
+  const id = `${getLang()}|${key}`;
+  if (summaryShown === id) return;
+  summaryShown = id;
+  const dial = createDial({ needle: 0, icon: "🌊", shutter: "closed" });
+  dial.el.classList.add("meter");
+  const label = para("meter-pct", "0%");
+  const title = para("meter-title", syncTitle(pct));
+  $("summary-meter").replaceChildren(dial.el, label, title);
+  setTimeout(() => { dial.setNeedle(pct); setWaveSync(pct / 100); }, 350);
+  countUp(label, pct, (n) => `${n}%`, 1700);
+};
+
+const renderPodium = (d: RoomData) => {
+  const key = `podium:${d.party!.n}:${getLang()}`;
+  if (summaryShown === key) return;
+  summaryShown = key;
+  const ordered = [...d.party!.order].sort((a, b) => d.party!.scores[b] - d.party!.scores[a]).slice(0, 3);
+  const top = Math.max(1, d.party!.scores[ordered[0]]);
+  $("summary-meter").replaceChildren(div("podium", ...ordered.map((id, i) => {
+    const step = div("podium-step", formatPoints(d.party!.scores[id]));
+    step.style.setProperty("--h", `${50 + 90 * (d.party!.scores[id] / top)}px`);
+    const col = div(`podium-col place-${i + 1}`, div("podium-face", safeAvatar(d.players[id].avatar)), div("podium-name", d.players[id].name), step);
+    col.style.setProperty("--i", String(ordered.length - i));
+    return col;
+  })));
+  setWaveSync(1);
+};
+
 function renderSummary() {
   show("summary");
   const d = roomData!;
@@ -635,10 +780,15 @@ function renderSummary() {
     $("summary-round").textContent = t(`${d.questionsPerPlayer ?? 1} clues each · ${partyQuestionCount(d)} questions completed`, `${d.questionsPerPlayer ?? 1} רמזים לכל שחקן · ${partyQuestionCount(d)} שאלות הושלמו`);
     $("summary-total").textContent = d.scoringMode === "competitive" ? t("The standings 🏆", "טבלת הניקוד 🏆") : t(`Team score: ${formatPoints(d.score)}`, `ניקוד קבוצתי: ${formatPoints(d.score)}`);
     renderPartyStandings($("summary-standings"), d);
+    /* the podium already shows everyone in a three-player game */
+    $("summary-standings").hidden = d.party.order.length <= 3;
     $("btn-continue").hidden = d.host !== myPlayerId;
     $("summary-wait").hidden = d.host === myPlayerId;
     $("summary-hero").hidden = true;
-    celebrate(`party:${d.party.n}`, $("summary-title"), true);
+    const share = (d.roundScore ?? 0) / (partyQuestionCount(d) * 4);
+    if (d.scoringMode === "competitive") renderPodium(d);
+    else renderSyncMeter(`party:${d.party.n}`, Math.round(share * 100));
+    celebrate(`party:${d.party.n}`, $("summary-title"), d.scoringMode === "competitive" || share >= 0.5);
     return;
   }
   $("summary-standings").replaceChildren();
@@ -653,6 +803,7 @@ function renderSummary() {
   $("summary-wait").hidden = isHost;
   const won = d.roundScore ?? 0;
   $("summary-hero").hidden = false;
+  renderSyncMeter(`${group}:${n}`, Math.round((won / Math.max(1, (d.collective ? n : qpr) * 4)) * 100));
   if (celebrate(`${group}:${n}`, $("summary-hero"), won / Math.max(1, d.collective ? n : qpr) >= 2)) {
     countUp($("summary-hero"), won, (v) => `+${v}`, 1000);
   }
@@ -664,7 +815,7 @@ const celebrate = (key: string, el: HTMLElement, big: boolean): boolean => {
   shownSummary = key;
   replay(el, "pop");
   fx.fanfare();
-  if (big) confetti(el, 70);
+  if (big) setTimeout(() => confetti(el, 90), 1300);
   return true;
 };
 
@@ -685,9 +836,12 @@ onTap("btn-start", async () => {
 
 /* A view is built once per key and then left alone, so snapshots never interrupt typing, taps or animations. */
 let viewKey = "";
+let shownDial = "";
 
 const resetView = () => {
   viewKey = "";
+  shownDial = "";
+  summaryShown = "";
   cancelReveal();
   $("collect-list").replaceChildren();
 };
@@ -703,7 +857,8 @@ const slideOut = (list: HTMLElement, old: HTMLElement) => {
   ghost.addEventListener("animationend", (e) => { if (e.target === ghost) ghost.remove(); });
 };
 
-const mountView = (key: string, build: () => HTMLElement): boolean => {
+/** `still` swaps the card in place, for a result that continues from the dial already on screen. */
+const mountView = (key: string, build: () => HTMLElement, still = false): boolean => {
   const full = `${getLang()}|${key}`;
   if (viewKey === full) return false;
   viewKey = full;
@@ -712,9 +867,9 @@ const mountView = (key: string, build: () => HTMLElement): boolean => {
   const old = list.querySelector<HTMLElement>(".q-card");
   const wasTyping = list.contains(document.activeElement) && document.activeElement instanceof HTMLInputElement;
   const next = build();
-  next.classList.add("enter");
+  if (!still) next.classList.add("enter");
   list.replaceChildren(next);
-  if (old) {
+  if (old && !still) {
     slideOut(list, old);
     fx.swap();
   }
@@ -755,29 +910,29 @@ const specLabels = (it: Pick<SetupItem, "left" | "right" | "leftHe" | "rightHe">
   return div("spec-labels", l, r);
 };
 
-const marker = (cls: string, pos: number) => {
-  const m = div("marker " + cls);
-  setPos(m, pos);
-  return m;
+const clueBox = (text: string, avatar?: string) => {
+  const box = div("clue-box", `“${text}”`);
+  if (avatar) box.prepend(div("clue-from", safeAvatar(avatar)));
+  return box;
 };
 
-const dialWith = (...markers: HTMLElement[]) => {
-  const bar = div("dial-bar", ...markers);
-  return { bar, dial: div("dial", bar) };
-};
-
-const clueBox = (text: string) => div("clue-box", `“${text}”`);
+const dialLabel = () => t("Your guess", "הניחוש שלך");
+const myIcon = () => safeAvatar(roomData?.players[myPlayerId ?? ""]?.avatar);
+const tickDial = () => { fx.tick(); stirWaves(0.12); };
 
 const waitingDots = () => div("waiting-dots", document.createElement("span"), document.createElement("span"), document.createElement("span"));
 
 /* ---------- reveal ---------- */
 
-const SWEEP_MS = 1100;
-let revealTimer = 0;
+const DRUM_MS = 800;
+const OPEN_MS = 750;
+const FLY_MS = 600;
+let revealTimers: number[] = [];
 let revealPending = false;
 
 const cancelReveal = () => {
-  clearTimeout(revealTimer);
+  revealTimers.forEach(clearTimeout);
+  revealTimers = [];
   revealPending = false;
 };
 
@@ -795,51 +950,71 @@ const showVerdict = (el: HTMLElement, pts: number) => {
   countUp(el, pts, (n) => `${verdict(pts)} ${t(`+${n} points`, `+${n} נקודות`)}`, 450);
 };
 
-/* scoring bands around the target; widths follow pointsFor */
-const addZones = (bar: HTMLElement, target: number) => {
-  bar.querySelector(".zones")?.remove();
-  const band = div("zones-band", ...[60, 40, 24, 12].map((w) => {
-    const z = document.createElement("i");
-    z.style.width = `${w}%`;
-    return z;
-  }));
-  band.style.left = `${target}%`;
-  bar.prepend(div("zones", band));
+const countStreak = (id: string, pts: number) => {
+  if (id === streakId) return;
+  streakId = id;
+  streak = pts >= 3 ? streak + 1 : 0;
+  if (streak >= 2) toast(t(`🔥 ${streak} in a row!`, `🔥 ${streak} ברצף!`));
 };
 
-/** Sweep the target in from the far side, then show how it scored. `headline` gets the verdict; `details` fade in with it. */
-const playReveal = (bar: HTMLElement, targetEl: HTMLElement, target: number, pts: number, headline: HTMLElement | null, details: HTMLElement[]) => {
+interface Reveal {
+  /** Names the question, so a redraw does not count it twice. */
+  id: string;
+  dial: Dial;
+  guess: number;
+  pts: number;
+  score: HTMLElement;
+  headline?: HTMLElement;
+  /** Fade in together with the verdict. */
+  details: HTMLElement[];
+  /** This player already knows the target, so the suspense is in where the needle stops. */
+  knowsTarget?: boolean;
+}
+
+/** Drum roll, the shutter turns away (or the needle settles), then the verdict. */
+const playReveal = (r: Reveal) => {
   cancelReveal();
-  const sweep = reducedMotion() ? 0 : SWEEP_MS;
-  const from = target > 50 ? 0 : 100;
-  bar.querySelector(".zones")?.remove();
-  if (headline) headline.textContent = "\u00a0";
-  details.forEach((el) => el.classList.add("await"));
+  const { dial, pts } = r;
+  const calm = reducedMotion();
+  if (r.headline) r.headline.textContent = "\u00a0";
+  r.details.forEach((el) => el.classList.add("await"));
   revealPending = true;
-  if (sweep) {
-    targetEl.animate(
-      [
-        { left: `${from}%`, opacity: 0 },
-        { left: `${from}%`, opacity: 1, offset: 0.12 },
-        { left: `${target}%`, opacity: 1 },
-      ],
-      { duration: sweep, easing: "cubic-bezier(.3,.1,.15,1)" },
-    );
-    fx.sweep(sweep);
+  const after = (ms: number, fn: () => void) => revealTimers.push(window.setTimeout(fn, calm ? 0 : ms));
+
+  dial.el.classList.add("tension");
+  if (!calm) {
+    fx.drum(DRUM_MS);
+    stirWaves(1);
+    if (r.knowsTarget) swingNeedle(dial, r.guess, DRUM_MS + OPEN_MS);
   }
-  revealTimer = window.setTimeout(() => {
-    revealPending = false;
-    addZones(bar, target);
-    replay(targetEl, "land");
-    if (headline) {
-      showVerdict(headline, pts);
-      replay(headline, "pop");
+  after(DRUM_MS, () => {
+    dial.el.classList.add("opened");
+    if (!calm) fx.open(OPEN_MS);
+  });
+  after(DRUM_MS + OPEN_MS, () => {
+    dial.el.classList.remove("tension");
+    dial.el.classList.add("landed");
+    dial.target?.querySelector(`[data-band="${pts}"]`)?.classList.add("hit");
+    if (r.headline) {
+      showVerdict(r.headline, pts);
+      replay(r.headline, "stamp");
     }
-    details.forEach((el) => el.classList.remove("await"));
+    r.details.forEach((el) => el.classList.remove("await"));
     fx.result(pts);
-    if (pts === 4) confetti(targetEl);
+    setWaveSync(pts / 4);
+    stirWaves(pts / 4);
+    if (pts > 0) flyPoints(dial.el, r.score, `+${pts}`);
+    if (pts === 4) {
+      flash();
+      bigMoment(t("Bullseye!", "בול!"));
+      confetti(dial.el, 110);
+    } else if (pts === 3) confetti(dial.el, 36);
+    countStreak(r.id, pts);
+  });
+  after(DRUM_MS + OPEN_MS + FLY_MS, () => {
+    revealPending = false;
     render();
-  }, sweep);
+  });
 };
 
 /* the score must not give the result away while the target is still moving */
@@ -907,7 +1082,7 @@ function renderParty() {
   setTurnStatus("party-status", d.phase === "reveal" ? "success" : ((d.phase === "clue" && giver) || (d.phase === "guess" && !giver && !locked)) ? "action" : "waiting",
     d.phase === "reveal" ? t("Everyone locked — the reveal!", "כולם נעלו — חושפים!")
       : d.phase === "clue" ? giver ? t("Your turn — write a clue", "התור שלך — כתבו רמז") : t(`Waiting for ${d.players[r.giver].name}'s clue…`, `מחכים לרמז של ${d.players[r.giver].name}…`)
-        : giver || locked ? t("Waiting for the other guesses…", "מחכים לשאר הניחושים…") : t("Place your arrow and lock it", "מקמו את החץ ונעלו ניחוש"));
+        : giver || locked ? t("Waiting for the other guesses…", "מחכים לשאר הניחושים…") : t("Aim the needle and lock it", "כוונו את המחט ונעלו"));
 
   const ready = $("party-ready");
   ready.replaceChildren();
@@ -927,15 +1102,15 @@ function renderParty() {
   if (content.dataset.key !== key) {
     content.dataset.key = key;
     cancelReveal();
-    const c = div("q-card enter", specLabels(r));
-    if (r.clue) c.append(clueBox(r.clue));
+    themeFor(r.left + r.right);
+    if (d.phase !== "reveal") setWaveSync(0);
+    const c = div("q-card enter");
+    if (r.clue) c.append(clueBox(r.clue, d.players[r.giver].avatar));
     if ((d.phase === "clue" && giver) || (d.phase === "guess" && !giver && !locked)) fx.turn();
     else if (d.phase !== "reveal") fx.swap();
     if (d.phase === "clue" && giver) {
-      c.append(dialWith(marker("target", r.target)).dial);
-      const hint = document.createElement("p");
-      hint.className = "hint";
-      hint.textContent = t(`Secret target: ${r.target}`, `המטרה הסודית: ${r.target}`);
+      const hint = para("hint small-hint", t("Only you can see the target. Give a clue that points there:", "רק אתם רואים את המטרה. תנו רמז שמכוון אליה:"));
+      const badge = para("badge", t(`Target: ${r.target}`, `מטרה: ${r.target}`));
       const form = document.createElement("form");
       const input = document.createElement("input");
       input.id = "party-clue";
@@ -953,14 +1128,13 @@ function renderParty() {
         if (!send.disabled) void runPartyAction(send, () => sendPartyClueTransaction(db, ref(), me, party.n, input.value));
       });
       form.append(input, send);
-      c.append(hint, form);
+      c.append(hint, createDial({ target: r.target, shutter: "peek" }).el, specLabels(r), badge, form);
     } else if (d.phase === "guess" && !giver) {
-      const arrow = marker("arrow", r.guesses[me] ?? 50);
-      const { bar, dial } = dialWith(arrow);
-      dial.classList.add("guessing");
+      const dial = createDial({ needle: r.guesses[me] ?? 50, icon: myIcon(), shutter: "closed" });
       const slider = document.createElement("input");
       slider.id = "party-guess";
       slider.type = "range";
+      slider.className = "sr-only";
       slider.min = "0";
       slider.max = "100";
       slider.step = "1";
@@ -968,31 +1142,27 @@ function renderParty() {
       slider.setAttribute("aria-label", t("Your guess", "הניחוש שלך"));
       const value = document.createElement("p");
       value.id = "party-guess-value";
-      value.className = "hint";
+      value.className = "sr-only";
       const sync = () => {
-        setPos(arrow, Number(slider.value));
-        arrow.dataset.value = slider.value;
+        dial.setNeedle(Number(slider.value));
         value.textContent = t(`Your guess: ${slider.value}`, `הניחוש שלך: ${slider.value}`);
       };
       slider.addEventListener("input", sync);
-      bindDial(bar, () => !slider.disabled, (v) => { slider.value = String(Math.round(v)); sync(); });
+      bindDial(dial, { enabled: () => !slider.disabled, onTick: tickDial, onMove: (v) => { slider.value = String(Math.round(v)); sync(); } });
       sync();
       const lock = document.createElement("button");
       lock.id = "party-lock";
       lock.className = "btn primary";
       lock.addEventListener("click", () => { void runPartyAction(lock, () => lockPartyGuessTransaction(db, ref(), me, party.n, Number(slider.value))); });
-      c.append(dial, slider, value, lock);
+      c.append(slider, dial.el, specLabels(r), value, lock);
     } else if (d.phase === "reveal") {
-      const target = marker("target reveal", r.target);
-      const { bar, dial } = dialWith(...guessers.map((id, index) => {
-        const guess = marker("player-guess", r.guesses[id]);
-        guess.textContent = safeAvatar(d.players[id].avatar);
-        guess.title = `${d.players[id].name}: ${r.guesses[id]}`;
-        guess.style.top = `${24 + index * 12}%`;
-        return guess;
-      }), target);
-      dial.classList.add("party-reveal");
-      c.append(dial);
+      const dial = createDial({
+        target: r.target,
+        shutter: "closed",
+        guesses: guessers.map((id) => ({ value: r.guesses[id], icon: safeAvatar(d.players[id].avatar), label: `${d.players[id].name}: ${r.guesses[id]}` })),
+      });
+      dial.el.classList.add("party-reveal");
+      c.append(dial.el, specLabels(r));
       const points = document.createElement("div");
       points.className = "q-pts party-results";
       const targetLabel = document.createElement("p");
@@ -1010,7 +1180,10 @@ function renderParty() {
         points.append(team);
       }
       c.append(points);
-      playReveal(bar, target, r.target, giver ? Math.round(party.awards[me]) : pointsFor(r.target, r.guesses[me]), null, [points]);
+      playReveal({
+        id: `${d.code}:${party.n}`, dial, guess: r.target, score: $("party-score"), details: [points],
+        pts: giver ? Math.round(party.awards[me]) : pointsFor(r.target, r.guesses[me]),
+      });
       if (d.host === me) {
         const next = document.createElement("button");
         next.id = "party-next";
@@ -1023,7 +1196,7 @@ function renderParty() {
       const hint = document.createElement("p");
       hint.className = "hint";
       hint.textContent = d.phase === "clue" ? t("The target is secret. Your clue is on its way…", "המטרה סודית. עוד רגע מגיע הרמז…") : t("Watch who has locked their guess below.", "אפשר לראות למטה מי כבר נעל ניחוש.");
-      c.append(hint);
+      c.append(createDial({ target: giver ? r.target : undefined, shutter: giver ? "peek" : "closed" }).el, specLabels(r), hint);
     }
     content.replaceChildren(c);
   }
@@ -1084,6 +1257,10 @@ const chipScore = (d: RoomData): string => {
 const collectHeader = (d: RoomData, title: string, progress: string) => {
   show("collect");
   $("collect-code").textContent = d.code;
+  const waitingOn = d.phase === "setup"
+    ? Object.keys(d.players).filter((pid) => setupQList(d.setup!.q).some((it) => it.by === pid && !it.clue.trim()))
+    : Object.keys(d.players).filter((pid) => { const next = setupQList(d.setup!.q).find((it) => it.answer == null); return next && next.by !== pid; });
+  renderCast("collect-cast", d, waitingOn);
   $("collect-round").textContent = t(`Round ${d.group ?? 1}`, `סיבוב ${d.group ?? 1}`);
   $("collect-title").textContent = title;
   $("collect-progress").textContent = progress;
@@ -1162,20 +1339,23 @@ const clueCard = (key: string, it: SetupItem, skips: number, startedAt: number):
   });
   skip.disabled = skips <= 0;
   syncSend();
-  return div("q-card", specLabels(it), hint, dialWith(marker("target", it.target)).dial, input, div("card-actions", send, skip));
+  themeFor(it.left + it.right);
+  setWaveSync(0);
+  return div("q-card", hint, createDial({ target: it.target, shutter: "peek" }).el, specLabels(it), input, div("card-actions", send, skip));
 };
 
 /** The result of the guess that was just locked; auto-advances, or on Continue. */
 const showAnswer = (d: RoomData, key: string, it: SetupItem) => {
-  setTurnStatus("collect-status", "success", t("Guess revealed", "הניחוש נחשף"));
+  setTurnStatus("collect-status", "success", t("Moment of truth", "רגע האמת"));
   collectHeader(d, t("How did you do?", "איך יצא לך?"), t("Next question in a moment…", "השאלה הבאה עוד רגע…"));
   $("collect-done").hidden = true;
   mountView(`answer:${d.setup!.startedAt}:${key}`, () => {
     const guess = it.answer ?? 50;
-    const target = marker("target reveal", it.target);
-    const { bar, dial } = dialWith(marker("arrow reveal", guess), target);
     const guesser = Object.keys(d.players).find((p) => p !== it.by)!;
-    const who = guesser === myPlayerId ? t("You", "אתה") : d.players[guesser]?.name ?? t("They", "השני");
+    const mine = guesser === myPlayerId;
+    const dial = createDial({ needle: guess, icon: safeAvatar(d.players[guesser]?.avatar), target: it.target, shutter: mine ? "closed" : "open" });
+    themeFor(it.left + it.right);
+    const who = mine ? t("You", "אתה") : d.players[guesser]?.name ?? t("They", "השני");
     const p = pointsFor(it.target, guess);
     const points = para("points");
     const detail = para("q-pts", t(`${who} guessed ${guess} — target was ${it.target} → +${p} pts`, `${who} ניחש ${guess} — המטרה הייתה ${it.target} → +${p} נקודות`));
@@ -1185,9 +1365,9 @@ const showAnswer = (d: RoomData, key: string, it: SetupItem) => {
     });
     go.style.setProperty("--wait", `${Math.max(0, revealUntil - Date.now())}ms`);
     const actions = div("card-actions", go);
-    playReveal(bar, target, it.target, p, points, [detail, actions]);
-    return div("q-card", specLabels(it), clueBox(it.clue), dial, points, detail, actions);
-  });
+    playReveal({ id: `${d.setup!.startedAt}:${key}`, dial, guess, pts: p, score: $("collect-score"), headline: points, details: [detail, actions], knowsTarget: !mine });
+    return div("q-card", clueBox(it.clue, d.players[it.by]?.avatar), dial.el, specLabels(it), points, detail, actions);
+  }, true);
 };
 
 function renderGuess() {
@@ -1207,7 +1387,7 @@ function renderGuess() {
     const [key, it] = next;
     const guesser = Object.values(d.players).find((p) => p.id !== it.by)!;
     if (guesser.id === myPlayerId) {
-      setTurnStatus("collect-status", "action", t("Your turn — place the arrow", "התור שלך — מקמו את החץ"));
+      setTurnStatus("collect-status", "action", t("Your turn — aim the needle", "התור שלך — כוונו את המחט"));
       const cur = theirs.findIndex(([k]) => k === key);
       collectHeader(d, t("Your turn — guess the targets", "התור שלך — נחשו את המטרות"), t(`Guessing ${cur + 1} of ${theirs.length}`, `מנחש ${cur + 1} מתוך ${theirs.length}`));
       if (mountView(`guess:${st.startedAt}:${key}`, () => guessCard(key, it))) fx.turn();
@@ -1217,7 +1397,9 @@ function renderGuess() {
       mountView(`wait:${st.startedAt}:${key}`, () => {
         const title = para("hint", t(`${guesser.name} is answering…`, `${guesser.name} עונה…`));
         title.id = "waiting-title";
-        const c = div("q-card", title, waitingDots(), specLabels(it), clueBox(it.clue), para("hint small-hint", t("Your turn comes right after.", "התור שלך מיד אחרי.")));
+        themeFor(it.left + it.right);
+        setWaveSync(0);
+        const c = div("q-card", clueBox(it.clue, d.players[it.by]?.avatar), createDial({ target: it.target, shutter: "peek" }).el, specLabels(it), title, waitingDots());
         c.classList.add("waiting-card");
         return c;
       });
@@ -1227,19 +1409,13 @@ function renderGuess() {
 }
 
 const guessCard = (key: string, it: SetupItem): HTMLElement => {
-  const arrow = marker("arrow", draftGuesses[key] ?? 50);
-  const { bar, dial } = dialWith(arrow);
-  dial.classList.add("guessing");
-  const paint = () => {
-    const v = draftGuesses[key] ?? 50;
-    setPos(arrow, v);
-    arrow.dataset.value = String(Math.round(v));
-  };
-  paint();
-  bindDial(bar, () => true, (v) => { draftGuesses[key] = v; paint(); });
+  themeFor(it.left + it.right);
+  setWaveSync(0);
+  const dial = createDial({ needle: draftGuesses[key] ?? 50, icon: myIcon(), shutter: "closed" });
+  bindDial(dial, { enabled: () => true, label: dialLabel(), onTick: tickDial, onMove: (v) => { draftGuesses[key] = v; dial.setNeedle(v); } });
   const lock = button("btn primary", t("Lock guess", "נעילת ניחוש"), () =>
     updateDoc(ref(), { [`setup.q.${key}.answer`]: Math.round(draftGuesses[key] ?? 50), [`setup.q.${key}.answerAt`]: Date.now() }));
-  return div("q-card", specLabels(it), clueBox(it.clue), para("hint small-hint", t("Drag the arrow to where the target is:", "גררו את החץ למקום שבו המטרה:")), dial, div("card-actions", lock));
+  return div("q-card", clueBox(it.clue, roomData?.players[it.by]?.avatar), dial.el, specLabels(it), para("hint small-hint", t("Turn the needle to where the target hides", "סובבו את המחט למקום שבו המטרה מתחבאת")), div("card-actions", lock));
 };
 
 /** One-screen recap of the whole round. */
@@ -1254,6 +1430,7 @@ function renderReveal() {
     return;
   }
   setTurnStatus("collect-status", "success", t("Round review", "סיכום הסיבוב"));
+  setWaveSync(0.35);
   const items = setupQList(d.setup.q);
   const total = items.reduce((s, it) => s + pointsFor(it.target, it.answer ?? 50), 0);
   collectHeader(d, t("Review — how close were you?", "סיכום — כמה קרובים הייתם?"), t(`${items.length} questions · +${total} points`, `${items.length} שאלות · +${total} נקודות`));
@@ -1262,15 +1439,15 @@ function renderReveal() {
     const rows = items.map((it, i) => {
       const guess = it.answer ?? 50;
       const p = pointsFor(it.target, guess);
-      const { bar, dial } = dialWith(marker("arrow reveal", guess), marker("target reveal", it.target));
-      addZones(bar, it.target);
+      const guesser = Object.keys(d.players).find((pid) => pid !== it.by)!;
+      const dial = createDial({ needle: guess, icon: safeAvatar(d.players[guesser]?.avatar), target: it.target, shutter: "open" });
       const pts = document.createElement("b");
       pts.className = "recap-pts";
       pts.dataset.pts = String(p);
       pts.textContent = `+${p}`;
       const clue = document.createElement("span");
       clue.textContent = `“${it.clue}”`;
-      const row = div("recap-row", div("recap-head", clue, pts), specLabels(it), dial);
+      const row = div("recap-row", dial.el, div("recap-copy", div("recap-head", clue, pts), specLabels(it)));
       row.style.setProperty("--i", String(i));
       return row;
     });
@@ -1305,12 +1482,12 @@ function renderGame() {
   const revealPhase = d.phase === "reveal";
 
   if (revealPhase) {
-    setTurnStatus("game-status", "success", t("Guess revealed", "הניחוש נחשף"));
+    setTurnStatus("game-status", "success", t("Moment of truth", "רגע האמת"));
   } else if ((cluePhase && isGiver) || (guessPhase && isGuesser)) {
     setTurnStatus(
       "game-status",
       "action",
-      cluePhase ? t("Your turn — write a clue", "התור שלך — כתבו רמז") : t("Your turn — place the arrow", "התור שלך — מקמו את החץ"),
+      cluePhase ? t("Your turn — write a clue", "התור שלך — כתבו רמז") : t("Your turn — aim the needle", "התור שלך — כוונו את המחט"),
     );
   } else {
     const activePlayer = cluePhase ? d.players[r.giver]?.name : d.players[r.guesser]?.name;
@@ -1318,6 +1495,7 @@ function renderGame() {
   }
 
   $("game-code").textContent = d.code;
+  renderCast("game-cast", d, revealPhase ? [] : [cluePhase ? r.giver : r.guesser]);
   $("round-num").textContent = String(r.n);
   $("round-group").textContent = String(Math.max(1, Math.ceil(r.n / roundQuestionCount(d))));
   $("round-info").textContent = t(`${d.players[r.giver].name} gives the clue${isGiver ? " — that's you" : ""}`, `${d.players[r.giver].name} נותן רמז${isGiver ? " — זה אתה" : ""}`);
@@ -1333,36 +1511,43 @@ function renderGame() {
   shownRound = stage;
   if (newStage) {
     cancelReveal();
-    $("dial-bar").querySelector(".zones")?.remove();
     if ((cluePhase && isGiver) || (guessPhase && isGuesser)) fx.turn();
   }
   if (newQuestion) replay($("game-question"), "enter");
 
-  /* markers */
-  $("target-marker").hidden = !isGiver || revealPhase;
-  if (isGiver && !revealPhase) {
-    setPos($("target-marker"), r.target);
-    $("target-badge").textContent = t(`Target: ${r.target}`, `מטרה: ${r.target}`);
+  if (r.n !== resetRoundN) {
+    draftGuess = 50;
+    resetRoundN = r.n;
   }
-  $("guess-arrow").hidden = !(isGuesser && guessPhase);
-  if (isGuesser && guessPhase) {
-    if (r.n !== resetRoundN) {
-      draftGuess = 50;
-      resetRoundN = r.n;
+  const guessing = isGuesser && guessPhase;
+  const dialKey = `${r.n}:${revealPhase ? "reveal" : isGiver ? "giver" : guessing ? "guess" : "wait"}`;
+  if (dialKey !== shownDial) {
+    shownDial = dialKey;
+    themeFor(r.left + r.right);
+    if (!revealPhase) setWaveSync(0);
+    const dial = createDial({
+      needle: revealPhase ? r.guess ?? 50 : guessing ? draftGuess : undefined,
+      icon: safeAvatar(d.players[r.guesser].avatar),
+      target: isGiver || revealPhase ? r.target : undefined,
+      shutter: isGiver ? (revealPhase ? "open" : "peek") : "closed",
+    });
+    dial.bar.id = "dial-bar";
+    if (guessing) {
+      dial.needle!.id = "guess-arrow";
+      bindDial(dial, { enabled: () => roomData?.phase === "guess", label: dialLabel(), onTick: tickDial, onMove: (v) => { draftGuess = v; dial.setNeedle(v); } });
+    } else if (isGiver && !revealPhase) dial.target!.id = "target-marker";
+    $("game-dial").replaceChildren(dial.el);
+    if (revealPhase && r.guess != null) {
+      playReveal({
+        id: `${d.code}:${r.n}`, dial, guess: r.guess, pts: pointsFor(r.target, r.guess), score: $("score"),
+        headline: $("reveal-points"), details: [$("reveal-delta")], knowsTarget: isGiver,
+      });
     }
-    setPos($("guess-arrow"), draftGuess);
-    $("guess-arrow").dataset.value = String(Math.round(draftGuess));
   }
-  $("dial-bar").parentElement!.classList.toggle("guessing", isGuesser && guessPhase);
-  $("reveal-guess").hidden = !revealPhase;
-  $("reveal-target").hidden = !revealPhase;
+  if (isGiver) $("target-badge").textContent = t(`Target: ${r.target}`, `מטרה: ${r.target}`);
   if (revealPhase && r.guess != null) {
-    setPos($("reveal-guess"), r.guess);
-    setPos($("reveal-target"), r.target);
-    $("reveal-clue-line").hidden = !r.clue;
     $("reveal-clue").textContent = r.clue;
     $("reveal-delta").textContent = t(`Target ${r.target} vs guess ${r.guess} — off by ${Math.abs(r.target - r.guess)}`, `מטרה ${r.target} לעומת ניחוש ${r.guess} — במרחק ${Math.abs(r.target - r.guess)}`);
-    if (newStage) playReveal($("dial-bar"), $("reveal-target"), r.target, pointsFor(r.target, r.guess), $("reveal-points"), [$("reveal-delta")]);
   }
 
   /* panels */
@@ -1407,50 +1592,6 @@ onTap("btn-next", async () => {
   const n = roomData?.round?.n;
   if (n) await nextRoundTransaction(db, ref(), n);
 });
-
-/* ---------- dial ---------- */
-
-/** Drag or tap anywhere on the bar. A tap glides (CSS transition); a drag follows the finger exactly. */
-function bindDial(bar: HTMLElement, enabled: () => boolean, onMove: (v: number) => void) {
-  let pointer: number | null = null;
-  let lastTick = 0;
-  const move = (e: PointerEvent) => {
-    const rect = bar.getBoundingClientRect();
-    const v = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
-    onMove(v);
-    const tick = Math.round(v / 5);
-    if (tick !== lastTick) fx.tick();
-    lastTick = tick;
-  };
-  bar.addEventListener("pointerdown", (e) => {
-    if (pointer !== null || !enabled()) return;
-    pointer = e.pointerId;
-    bar.setPointerCapture(e.pointerId);
-    move(e);
-  });
-  bar.addEventListener("pointermove", (e) => {
-    if (e.pointerId !== pointer || !enabled()) return;
-    bar.classList.add("dragging");
-    move(e);
-  });
-  const end = (e: PointerEvent) => {
-    if (e.pointerId !== pointer) return;
-    pointer = null;
-    bar.classList.remove("dragging");
-  };
-  bar.addEventListener("pointerup", end);
-  bar.addEventListener("pointercancel", end);
-}
-
-bindDial(
-  $("dial-bar"),
-  () => roomData?.phase === "guess" && roomData.round?.guesser === myPlayerId,
-  (v) => {
-    draftGuess = v;
-    setPos($("guess-arrow"), v);
-    $("guess-arrow").dataset.value = String(Math.round(v));
-  },
-);
 
 /* moves the timed result on to the next question */
 setInterval(() => {
