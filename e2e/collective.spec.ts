@@ -266,6 +266,8 @@ test("typing a clue survives the partner's updates; the score stays hidden until
     const room = (await (await fetch(roomUrl(code))).json()).fields;
     const items = Object.values(room.setup.mapValue.fields.q.mapValue.fields) as any[];
     const target = num(items.find((it) => it.mapValue.fields.clue.stringValue === "spicy").mapValue.fields.target);
+    /* measure the dial only once its card has finished sliding in */
+    await host.locator("#collect-list .q-card.enter").evaluate((el) => Promise.all(el.getAnimations().map((x) => x.finished)));
     const bar = (await host.locator("#collect-list .dial-bar").boundingBox())!;
     const start = dialPoint(bar, 50);
     const aim = dialPoint(bar, target);
