@@ -8,9 +8,10 @@ import { fx, unlockAudio, isMuted, setMuted, reducedMotion, replay, countUp, con
 import { createDial, bindDial, swingNeedle, moveTarget, type Dial } from "./dial.js";
 import { themeFor, homeTheme, setWaveSync, stirWaves, bigMoment, flash, intro, toast, clearOverlays, flyPoints, floatReaction } from "./stage.js";
 import { watchKeyboard } from "./keyboard.js";
+import { clueField, isTypingIn, typeIn } from "./clue-keyboard.js";
 import { usesPartyFlow, partyQuestionCount, configurePartyTransaction, joinPlayerTransaction, startPartyTransaction, sendPartyClueTransaction, lockPartyGuessTransaction, advancePartyTransaction, type ScoringMode } from "./party-logic.js";
 
-const VERSION = "2.1.0";
+const VERSION = "2.2.0";
 document.getElementById("version")!.textContent = VERSION;
 
 document.getElementById("btn-update-version")!.addEventListener("click", () => {
@@ -900,6 +901,7 @@ const mountView = (key: string, build: () => HTMLElement, still = false): boolea
   const list = $("collect-list");
   const old = list.querySelector<HTMLElement>(".q-card");
   const wasTyping = list.contains(document.activeElement) && document.activeElement instanceof HTMLInputElement;
+  const ownKeyboard = isTypingIn(list);
   const next = build();
   if (!still) next.classList.add("enter");
   list.replaceChildren(next);
@@ -909,6 +911,7 @@ const mountView = (key: string, build: () => HTMLElement, still = false): boolea
   }
   /* keeps the phone keyboard open between consecutive clues */
   if (wasTyping) next.querySelector("input")?.focus({ preventScroll: true });
+  if (ownKeyboard) typeIn(next);
   return true;
 };
 
@@ -1162,7 +1165,7 @@ function renderParty() {
         event.preventDefault();
         if (!send.disabled) void runPartyAction(send, () => sendPartyClueTransaction(db, ref(), me, party.n, input.value));
       });
-      form.append(input, send);
+      form.append(clueField(input), send);
       c.append(hint, createDial({ target: r.target, shutter: "peek" }).el, specLabels(r), badge, form);
     } else if (d.phase === "guess" && !giver) {
       const dial = createDial({ needle: r.guesses[me] ?? 50, icon: myIcon(), shutter: "closed" });
@@ -1374,7 +1377,7 @@ const clueCard = (key: string, it: SetupItem, skips: number, startedAt: number):
   syncSend();
   themeFor(it.left + it.right);
   setWaveSync(0);
-  return div("q-card", hint, createDial({ target: it.target, shutter: "peek" }).el, specLabels(it), input, div("card-actions", send, skip));
+  return div("q-card", hint, createDial({ target: it.target, shutter: "peek" }).el, specLabels(it), clueField(input), div("card-actions", send, skip));
 };
 
 /** The result of the guess that was just locked; auto-advances, or on Continue. */
@@ -1616,7 +1619,9 @@ onTap("btn-send", async () => {
   if (!clue) { input.focus(); return; }
   await updateDoc(ref(), { phase: "guess", "round.clue": clue });
   input.value = "";
+  input.dispatchEvent(new Event("input"));
 });
+clueField($("clue-input") as HTMLInputElement);
 $("clue-input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) $("btn-send").click(); });
 
 onTap("btn-lock", () => updateDoc(ref(), { phase: "reveal", "round.guess": Math.round(draftGuess) }));

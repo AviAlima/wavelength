@@ -4,6 +4,8 @@
  * page is sized to the part that is still visible: `html.typing`, --visible-h and --visible-top.
  */
 
+import { usesOwnKeyboard, watchOwnKeyboard } from "./clue-keyboard.js";
+
 /** Smaller changes are the browser's own bars coming and going. */
 const KEYBOARD_MIN = 120;
 
@@ -16,6 +18,7 @@ const clueInput = (): HTMLInputElement | null => {
 };
 
 export const watchKeyboard = () => {
+  if (usesOwnKeyboard) return watchOwnKeyboard();
   if (!view || !window.matchMedia("(any-pointer: coarse)").matches) return;
   const visible = () => view.height * view.scale;
   let width = window.innerWidth;

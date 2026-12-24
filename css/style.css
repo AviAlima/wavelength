@@ -519,6 +519,87 @@ html[lang="en"] .moment-text { font-size: clamp(56px, 17vw, 120px); }
 .typing :is(.overlay, .modal) { inset: var(--visible-top, 0px) 0 auto; height: var(--visible-h); }
 .typing .reaction { bottom: auto; top: calc(var(--visible-top, 0px) + var(--visible-h) - 150px); }
 
+/* ---------- the clue keyboard on iPhone; see src/clue-keyboard.ts ---------- */
+
+.clue-field {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  padding: 13px 16px;
+  border: 3px solid transparent;
+  border-radius: 18px;
+  background: var(--cream);
+  color: var(--ink);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 22px;
+  cursor: text;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.clue-field.active { border-color: var(--sun); outline: none; }
+.typing .clue-field { padding-block: 10px; }
+.clue-line { overflow: hidden; white-space: pre; min-height: 22px; }
+.clue-line i { display: inline-block; width: 2px; height: 20px; margin-inline: -1px; vertical-align: -3px; }
+.clue-field.active .clue-line i { background: #d6246a; animation: caret 1s steps(1) infinite; }
+@keyframes caret { 50% { opacity: 0; } }
+.clue-placeholder { position: absolute; inset: 0 16px; display: flex; align-items: center; color: rgba(27, 16, 48, .55); font-weight: 400; pointer-events: none; }
+.clue-placeholder { white-space: nowrap; overflow: hidden; }
+
+.clue-keys {
+  --key-h: clamp(36px, 6.6vh, 54px);
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 30;
+  padding: 6px 3px calc(4px + env(safe-area-inset-bottom));
+  background: var(--deep);
+  border-top: 1px solid var(--line);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  animation: keys-in .22s ease-out;
+}
+@keyframes keys-in { from { transform: translateY(100%); } }
+.key-row { display: flex; justify-content: center; max-width: 560px; margin: 0 auto; }
+/* the button is the whole cell and the span is the visible key, so a tap between two keys still counts */
+.key {
+  position: relative;
+  flex: 0 0 10%;
+  min-width: 0;
+  height: var(--key-h);
+  padding: 3px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.key span { display: grid; place-items: center; height: 100%; border-radius: 9px; background: var(--cream); box-shadow: 0 2px 0 rgba(0, 0, 0, .35); font-size: 21px; font-weight: 600; line-height: 1; }
+.key.dim span { background: rgba(255, 248, 234, .2); color: var(--text); font-size: 17px; }
+.key.wide { flex: 0 0 15%; }
+.key-row:first-child .key.wide { flex-basis: 10%; }
+.key.side { flex: 0 0 13%; }
+.key.space { flex: 1; }
+.key.space span { font-size: 14px; font-weight: 400; }
+.key.send { flex: 0 0 22%; }
+.key.send span { background: var(--sun); font-size: 16px; font-weight: 800; }
+.shifted .key.char { text-transform: uppercase; }
+.shifted .key[data-key="^"] span { background: var(--cream); color: var(--ink); }
+.key.down { z-index: 1; }
+.key.down span, .key.send:active span { background: var(--sun); color: var(--ink); }
+/* the letter rises above the finger that covers it */
+.key.char.down span { transform: translateY(-78%) scale(1.45); box-shadow: 0 4px 12px rgba(0, 0, 0, .45); }
+
+/* a phone on its side: the dial shows the target, so the line that repeats it gives up its place */
+@media (max-height: 420px) {
+  .clue-keys { --key-h: 32px; }
+  .typing:has(.clue-keys) :is(.hint, .badge) { display: none; }
+  .typing:has(.clue-keys) .dial { width: 100px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .dial.peek .dial-shutter, .dial.opened .dial-shutter { transform: rotate(var(--open)); }
