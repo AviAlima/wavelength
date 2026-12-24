@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { scorePartyRound, partyQuestionCount } from "../src/party-logic.js";
+import { SPECTRA } from "../src/spectra.js";
 import { roundQuestionCount, type RoomData } from "../src/game-logic.js";
 
 const roomFor = (count: number, clues: number | undefined): RoomData => ({
@@ -48,5 +49,13 @@ test("incomplete or invalid guesses cannot be scored", () => {
   const cases: Record<string, number>[] = [{ b: 50 }, { b: 50, c: NaN }, { b: 50, c: -1 }, { b: 50, c: 101 }, { b: 50, c: 50.5 }];
   for (const invalid of cases) {
     assert.throws(() => scorePartyRound(["a", "b", "c"], "a", 50, invalid));
+  }
+});
+
+test("every scale end is written in both languages, short, and used only once", () => {
+  for (const side of [["left", "right"], ["leftHe", "rightHe"]] as const) {
+    const ends = SPECTRA.flatMap((p) => side.map((k) => p[k]));
+    assert.deepEqual(ends.filter((e, i) => ends.indexOf(e) !== i), []);
+    assert.deepEqual(ends.filter((e) => !e.trim() || e.length > 24), []);
   }
 });

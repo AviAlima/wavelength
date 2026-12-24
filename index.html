@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;600;800;900&display=swap">
-<link rel="stylesheet" href="css/style.css?v=2.0.1">
+<link rel="stylesheet" href="css/style.css?v=2.1.0">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌊</text></svg>">
 <script type="importmap">
 {
@@ -37,7 +37,7 @@
       </div>
       <label class="field name-field">
         <span data-i18n="label-nick">What should we call you?</span>
-        <input id="nick-input" placeholder="The name your friends will see" data-i18n-ph="nick-ph" maxlength="20" autocomplete="off">
+        <input id="nick-input" enterkeyhint="done" placeholder="The name your friends will see" data-i18n-ph="nick-ph" maxlength="20" autocomplete="off">
       </label>
       <p id="nick-error" class="error-text" hidden data-i18n="nick-error">Enter your name first.</p>
       <fieldset class="avatar-field">
@@ -56,7 +56,7 @@
             <strong data-i18n="label-join">Join with code</strong>
             <small data-i18n="join-sub">Got an invite? Jump right in</small>
             <div class="join-row">
-              <input id="join-input" aria-label="Party code" placeholder="ABCDE" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false">
+              <input id="join-input" enterkeyhint="go" aria-label="Party code" placeholder="ABCDE" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false">
               <button id="btn-join" class="btn" type="button" data-i18n="btn-join">Join</button>
             </div>
           </div>
@@ -270,6 +270,6 @@
     </div>
   </div>
 </div>
-<script type="module" src="js/game.js?v=2.0.1"></script>
+<script type="module" src="js/game.js?v=2.1.0"></script>
 </body>
 </html>

@@ -487,6 +487,38 @@ html[lang="en"] .moment-text { font-size: clamp(56px, 17vw, 120px); }
 .footer { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 10px; color: var(--muted); font-size: 12px; }
 .version-update { border: 0; padding: 4px 6px; color: inherit; background: transparent; font: inherit; text-decoration: underline; cursor: pointer; }
 
+/* ---------- writing a clue with the phone keyboard open; see src/keyboard.ts ---------- */
+
+.typing #app {
+  position: fixed;
+  inset: var(--visible-top, 0px) 0 auto;
+  height: var(--visible-h);
+  min-height: 0;
+  padding-block: 8px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+.typing :is(.game-header, .turn-status, .round-info, #collect-progress, #skip-wrap, #party-ready, #party-scores, .reactions, .btn.ghost, .footer) { display: none !important; }
+.typing .screen { animation: none; margin-block: auto; }
+.typing .card { padding-block: 0; }
+/* whatever the text and the input leave over goes to the dial */
+.typing .dial { width: min(100%, max(130px, (var(--visible-h) - 190px) * 1.69)); margin-top: 6px; }
+.typing .spec-labels { margin: 6px 0 8px; }
+.typing .spec-labels span { padding: 6px 12px; font-size: 16px; }
+.typing .q-card > .hint, .typing #giver-panel .hint { margin: 0; font-size: 13px; line-height: 1.3; }
+.typing p.badge { margin-bottom: 6px; }
+/* the input and Send share the last row, right above the keyboard */
+.typing :is(.q-card:has(> .card-actions), #clue-input-wrap, #party-content form) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; align-items: center; }
+.typing :is(.q-card, #clue-input-wrap) > :is(.hint, .dial, .spec-labels) { grid-column: 1 / -1; }
+.typing #clue-input-wrap .field { margin: 0; }
+.typing .q-card .card-actions { margin: 0; }
+.typing .q-card .card-actions .btn:nth-child(2) { display: none; }
+.typing #party-content form .btn { width: auto; margin: 0; }
+.typing :is(.q-card, #clue-input-wrap) .btn { min-height: 50px; padding: 10px 16px; font-size: 16px; white-space: nowrap; }
+.typing :is(.q-card, #clue-input-wrap) input { padding-block: 10px; }
+.typing :is(.overlay, .modal) { inset: var(--visible-top, 0px) 0 auto; height: var(--visible-h); }
+.typing .reaction { bottom: auto; top: calc(var(--visible-top, 0px) + var(--visible-h) - 150px); }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .dial.peek .dial-shutter, .dial.opened .dial-shutter { transform: rotate(var(--open)); }

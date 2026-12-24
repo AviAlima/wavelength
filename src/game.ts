@@ -7,9 +7,10 @@ import { getLang, setLang, t, langLabel, applyStaticLang } from "./i18n.js";
 import { fx, unlockAudio, isMuted, setMuted, reducedMotion, replay, countUp, confetti } from "./fx.js";
 import { createDial, bindDial, swingNeedle, moveTarget, type Dial } from "./dial.js";
 import { themeFor, homeTheme, setWaveSync, stirWaves, bigMoment, flash, intro, toast, clearOverlays, flyPoints, floatReaction } from "./stage.js";
+import { watchKeyboard } from "./keyboard.js";
 import { usesPartyFlow, partyQuestionCount, configurePartyTransaction, joinPlayerTransaction, startPartyTransaction, sendPartyClueTransaction, lockPartyGuessTransaction, advancePartyTransaction, type ScoringMode } from "./party-logic.js";
 
-const VERSION = "2.0.1";
+const VERSION = "2.1.0";
 document.getElementById("version")!.textContent = VERSION;
 
 document.getElementById("btn-update-version")!.addEventListener("click", () => {
@@ -1148,6 +1149,7 @@ function renderParty() {
       const input = document.createElement("input");
       input.id = "party-clue";
       input.maxLength = 60;
+      input.enterKeyHint = "send";
       input.placeholder = t("A clue for everyone…", "רמז לכולם…");
       input.setAttribute("aria-label", t("Your clue", "הרמז שלך"));
       const send = document.createElement("button");
@@ -1357,8 +1359,6 @@ const clueCard = (key: string, it: SetupItem, skips: number, startedAt: number):
     const v = input.value.trim();
     if (v) await updateDoc(ref(), { [`setup.q.${key}.clue`]: v });
   });
-  /* a tap on Send must not take focus from the input, or the phone keyboard closes */
-  send.addEventListener("mousedown", (e) => e.preventDefault());
   const syncSend = () => { send.disabled = !input.value.trim(); };
   input.addEventListener("input", () => {
     draftClues[key] = input.value;
@@ -1631,4 +1631,5 @@ setInterval(() => {
   if (roomData?.collective && (roomData.phase === "guess" || roomData.phase === "reveal")) render();
 }, 300);
 
+watchKeyboard();
 show("home");
