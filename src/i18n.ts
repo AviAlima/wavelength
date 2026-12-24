@@ -64,6 +64,8 @@ export const STRINGS: Record<string, { en: string; he: string }> = {
   "lobby-note": { en: "Waiting for the host to start the game…", he: "מחכים שהמארח יתחיל את המשחק…" },
   "rules-hint": { en: "The closer the guess, the more points you score: up to 4 points per question.", he: "ככל שהניחוש קרוב יותר, מקבלים יותר נקודות — עד 4 נקודות לשאלה." },
   "btn-leave": { en: "Leave party", he: "עזיבת משחק" },
+  "invite-copied": { en: "Invite copied to the clipboard.", he: "ההזמנה הועתקה ללוח." },
+  "invite-fallback": { en: "Copy this invite:", he: "העתיקו את ההזמנה:" },
   score: { en: "Score", he: "ניקוד" },
   "q-label": { en: "Question", he: "שאלה" },
   "round-label": { en: "Round", he: "סיבוב" },

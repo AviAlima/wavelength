@@ -255,28 +255,6 @@ export const guessTurnTransaction = async (
   });
 };
 
-export const reviewNextTransaction = async (
-  db: Firestore,
-  roomRef: DocumentReference,
-  pid: string,
-): Promise<boolean> => {
-  return runTransaction(db, async (tx) => {
-    const snap = await tx.get(roomRef);
-    const data = snap.data() as RoomData | undefined;
-    if (!snap.exists() || !data || data.phase !== "reveal" || data.host !== pid || !data.setup) return false;
-    const count = setupQList(data.setup.q).length;
-    const idx = (data.setup.reviewIdx ?? 0) + 1;
-    if (idx >= count) {
-      const items = setupQList(data.setup.q);
-      const pts = items.reduce((sum, it) => sum + pointsFor(it.target, it.answer ?? 50), 0);
-      tx.update(roomRef, { score: data.score + pts, roundScore: pts, phase: "summary" });
-    } else {
-      tx.update(roomRef, { "setup.reviewIdx": idx });
-    }
-    return true;
-  });
-};
-
 export const reviewSkipTransaction = async (
   db: Firestore,
   roomRef: DocumentReference,

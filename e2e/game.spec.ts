@@ -62,7 +62,8 @@ test("full round flow: clue -> guess -> reveal -> next round with alternating gi
     await guesser.click("#btn-lock");
 
     await expect(guesser.locator("#reveal-panel")).toBeVisible();
-    await expect(host.locator("#reveal-panel")).toBeVisible();
+    // the guesser's screen updates before the server does; the giver's proves the guess was saved
+    await expect(giver.locator("#reveal-panel")).toBeVisible();
     await expect(guesser.locator("#reveal-clue")).toContainText("banana");
     await expect(guesser.locator("#reveal-points")).toBeVisible();
 
@@ -122,7 +123,7 @@ test("round summary after N questions, then continue with accumulated score", as
       await giver.click("#btn-send");
       await guesser.locator("#dial-bar").click({ position: { x: 350, y: 27 } });
       await guesser.click("#btn-lock");
-      await expect(host.locator("#reveal-panel")).toBeVisible();
+      await expect(giver.locator("#reveal-panel")).toBeVisible();
       const state = (await (await fetch(roomUrl(code))).json()).fields;
       expectedScore += pointsFor(num(state.round.mapValue.fields.guess), num(state.round.mapValue.fields.target));
       await expect(host.locator("#btn-next")).toHaveText(question === 2 ? "Finish round" : "Next question");
@@ -221,10 +222,10 @@ test("leave buttons ask for confirmation before leaving", async ({ page }) => {
 
 test("version footer is displayed", async ({ page }: { page: Page }) => {
   await openHome(page, "Avi");
-  await expect(page.locator("#version")).toHaveText("1.21.2");
+  await expect(page.locator("#version")).toHaveText("1.22.0");
   const update = page.getByRole("button", { name: "Update version" });
   await expect(update).toBeVisible();
   await update.click();
   await page.waitForURL(/\?refresh=\d+$/);
-  await expect(page.locator("#version")).toHaveText("1.21.2");
+  await expect(page.locator("#version")).toHaveText("1.22.0");
 });

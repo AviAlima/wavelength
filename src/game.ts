@@ -1,12 +1,13 @@
 import { initializeApp } from "firebase/app";
 import { getFirestore, initializeFirestore, doc, setDoc, updateDoc, deleteDoc, onSnapshot, serverTimestamp, deleteField } from "firebase/firestore";
 import { firebaseConfig } from "./firebase-config.js";
-import { pointsFor, startGameTransaction, nextRoundTransaction, continueTransaction, startCollectiveTransaction, skipSetupTransaction, setupDoneTransaction, guessTurnTransaction, reviewNextTransaction, reviewSkipTransaction, allCluesDone, setupQList, MAX_SKIPS, DEFAULT_QUESTIONS_PER_PLAYER, roundQuestionCount, type RoomData, type SetupItem } from "./game-logic.js";
+import { pointsFor, startGameTransaction, nextRoundTransaction, continueTransaction, startCollectiveTransaction, skipSetupTransaction, setupDoneTransaction, guessTurnTransaction, reviewSkipTransaction, allCluesDone, setupQList, MAX_SKIPS, DEFAULT_QUESTIONS_PER_PLAYER, roundQuestionCount, type RoomData, type SetupItem } from "./game-logic.js";
 import { CATEGORIES, SPECTRA_BY_CATEGORY, CATEGORY_HE } from "./spectra.js";
 import { getLang, setLang, t, langLabel, applyStaticLang } from "./i18n.js";
+import { fx, unlockAudio, isMuted, setMuted, reducedMotion, replay, countUp, confetti } from "./fx.js";
 import { usesPartyFlow, partyQuestionCount, configurePartyTransaction, joinPlayerTransaction, startPartyTransaction, sendPartyClueTransaction, lockPartyGuessTransaction, advancePartyTransaction, type ScoringMode } from "./party-logic.js";
 
-const VERSION = "1.21.2";
+const VERSION = "1.22.0";
 document.getElementById("version")!.textContent = VERSION;
 
 document.getElementById("btn-update-version")!.addEventListener("click", () => {
@@ -36,8 +37,40 @@ const afterLangChange = () => {
   syncLangBtns();
   renderAvatarPicker();
   if (catListBuilt) buildCatList();
+  syncSoundBtns();
   if (roomData) render();
 };
+
+/* ---------- touch and sound feedback ---------- */
+
+const soundBtns = document.querySelectorAll<HTMLButtonElement>(".sound-btn");
+const syncSoundBtns = () => soundBtns.forEach((b) => {
+  b.textContent = isMuted() ? "🔇" : "🔊";
+  b.setAttribute("aria-label", isMuted() ? t("Turn sound on", "הפעלת צלילים") : t("Mute sound", "השתקת צלילים"));
+});
+syncSoundBtns();
+soundBtns.forEach((b) => b.addEventListener("click", () => {
+  setMuted(!isMuted());
+  unlockAudio();
+  syncSoundBtns();
+}));
+
+document.addEventListener("pointerdown", (e) => {
+  unlockAudio();
+  if ((e.target as Element).closest("button:not(:disabled)")) fx.tap();
+});
+document.addEventListener("click", unlockAudio);
+
+/** Run a button's action once: it shows as busy right away and ignores repeat taps until done. */
+const act = async (btn: HTMLElement, fn: () => Promise<unknown>) => {
+  if (btn.classList.contains("busy")) return;
+  btn.classList.add("busy");
+  try { await fn(); }
+  catch (e) { alert(t("Failed: ", "שגיאה: ") + (e as Error).message); }
+  finally { btn.classList.remove("busy"); }
+};
+const onTap = (id: string, fn: () => Promise<unknown>) => $(id).addEventListener("click", () => act($(id), fn));
+
 
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const makeCode = () => {
@@ -64,11 +97,20 @@ let guessTurnFired = false;
 let lastTurn = "";
 let lastSetupStart = 0;
 let lobbyDeparture = "";
+let seenAnswer: string | null = null;
+let revealUntil = 0;
+let shownRound = "";
+let shownSummary = "";
 let pendingSkip: { code: string; pid: string; key: string; startedAt: number; idx: number; button: HTMLButtonElement } | null = null;
 
 const ref = () => doc(db, "rooms", roomCode!);
 const screens: Record<string, HTMLElement> = { home: $("screen-home"), cats: $("screen-cats"), lobby: $("screen-lobby"), game: $("screen-game"), collect: $("screen-collect"), party: $("screen-party"), summary: $("screen-summary") };
-const show = (name: string) => { for (const [k, el] of Object.entries(screens)) el.hidden = k !== name; };
+const show = (name: string) => {
+  if (!screens[name].hidden) return;
+  for (const [k, el] of Object.entries(screens)) el.hidden = k !== name;
+  resetView();
+  window.scrollTo(0, 0);
+};
 const setPos = (el: HTMLElement, val: number) => { el.style.left = `${val}%`; };
 const setTurnStatus = (id: string, tone: "action" | "waiting" | "success", text: string) => {
   const el = $(id);
@@ -210,9 +252,9 @@ $("btn-cat-surprise").addEventListener("click", () => {
   document.querySelectorAll<HTMLInputElement>("#cat-list input").forEach((input) => { input.checked = picks.includes(input.value); });
   updateCatCount();
 });
-$("btn-create-cats").addEventListener("click", () => {
+onTap("btn-create-cats", async () => {
   const cats = Array.from(document.querySelectorAll<HTMLInputElement>("#cat-list input:checked")).map((i) => i.value);
-  createRoom(cats);
+  await createRoom(cats);
 });
 
 async function createRoom(categories: string[]) {
@@ -285,6 +327,7 @@ function openRoom(code: string) {
       draftClues = {};
       draftGuesses = {};
     }
+    trackAnswer(roomData);
     render();
   });
 }
@@ -312,6 +355,10 @@ async function leaveRoom(remoteClosed = false) {
   guessTurnFired = false;
   lastTurn = "";
   lastSetupStart = 0;
+  seenAnswer = null;
+  revealUntil = 0;
+  shownRound = "";
+  shownSummary = "";
   show("home");
   if (!remoteClosed && departingCode && departingData && departingId) {
     try {
@@ -327,12 +374,16 @@ async function leaveRoom(remoteClosed = false) {
 
 $("btn-copy").addEventListener("click", async () => {
   if (!roomData) return;
-  try { await navigator.clipboard.writeText(roomData.code); }
+  try {
+    await navigator.clipboard.writeText(roomData.code);
+    $("btn-copy").textContent = t("Copied ✓", "הועתק ✓");
+    setTimeout(applyStaticLang, 1400);
+  }
   catch { prompt(t("Party code:", "קוד משחק:"), roomData.code); }
 });
 
-($("join-input") as HTMLInputElement).addEventListener("keydown", (e) => { if (e.key === "Enter") joinRoom(); });
-$("btn-join").addEventListener("click", joinRoom);
+($("join-input") as HTMLInputElement).addEventListener("keydown", (e) => { if (e.key === "Enter") $("btn-join").click(); });
+onTap("btn-join", joinRoom);
 
 const confirmLeave = () => {
   if (!roomCode) return;
@@ -428,12 +479,12 @@ function render() {
       setupDoneTransaction(db, ref()).then((ok) => {
         if (!ok) setupDoneFired = false;
       }).catch((err) => { setupDoneFired = false; alert(t("Failed to start the guessing stage: ", "שגיאה בשלב הניחושים: ") + (err as Error).message); });
-    }, 1500);
+    }, 900);
   }
   if (roomData.collective && roomData.phase === "guess" && roomData.setup) {
     const turn = roomData.setup.turn;
     if (turn !== lastTurn) { lastTurn = turn; guessTurnFired = false; }
-    if (turnTargetsDone(roomData) && revealElapsed(roomData) && !guessTurnFired) {
+    if (turnTargetsDone(roomData) && revealElapsed() && !guessTurnFired) {
       guessTurnFired = true;
       guessTurnTransaction(db, ref()).then((ok) => {
         if (!ok) guessTurnFired = false;
@@ -444,22 +495,22 @@ function render() {
 
 const REVEAL_MS = 4000;
 
+/* questions are answered in order, so the last answered one is the latest */
 const latestAnswer = (d: RoomData): { key: string; it: SetupItem } | null => {
-  const st = d.setup;
-  if (!st) return null;
-  let best: [string, SetupItem] | null = null;
-  for (const entry of Object.entries(st.q)) {
-    const it = entry[1];
-    if (it.answer != null && it.answerAt && (!best || it.answerAt > best[1].answerAt!)) best = entry;
-  }
-  return best ? { key: best[0], it: best[1] } : null;
+  const last = Object.entries(d.setup?.q ?? {}).filter(([, it]) => it.answer != null).pop();
+  return last ? { key: last[0], it: last[1] } : null;
 };
 
-const revealElapsed = (d: RoomData): boolean => {
+/* timed from when this device saw the answer, because the two phones' clocks can disagree */
+const trackAnswer = (d: RoomData) => {
   const latest = latestAnswer(d);
-  if (!latest) return true;
-  return Date.now() - latest.it.answerAt! >= REVEAL_MS;
+  const id = latest ? `${d.setup!.startedAt}:${latest.key}` : "";
+  if (id === seenAnswer) return;
+  revealUntil = seenAnswer === null || !id ? 0 : Date.now() + REVEAL_MS;
+  seenAnswer = id;
 };
+
+const revealElapsed = (): boolean => Date.now() >= revealUntil;
 
 const turnTargetsDone = (d: RoomData): boolean => {
   const st = d.setup;
@@ -482,6 +533,7 @@ function renderLobby() {
   const signature = JSON.stringify([getLang(), myPlayerId, players, capacity]);
   if (list.dataset.players !== signature) {
     const previousIds = new Set(Array.from(list.querySelectorAll<HTMLElement>("[data-player]")).map((row) => row.dataset.player));
+    if (previousIds.size && players.some((p) => !previousIds.has(p.id))) fx.join();
     list.replaceChildren();
     players.forEach((p) => {
       const row = document.createElement("div");
@@ -585,6 +637,8 @@ function renderSummary() {
     renderPartyStandings($("summary-standings"), d);
     $("btn-continue").hidden = d.host !== myPlayerId;
     $("summary-wait").hidden = d.host === myPlayerId;
+    $("summary-hero").hidden = true;
+    celebrate(`party:${d.party.n}`, $("summary-title"), true);
     return;
   }
   $("summary-standings").replaceChildren();
@@ -597,84 +651,208 @@ function renderSummary() {
   const isHost = d.host === myPlayerId;
   $("btn-continue").hidden = !isHost;
   $("summary-wait").hidden = isHost;
+  const won = d.roundScore ?? 0;
+  $("summary-hero").hidden = false;
+  if (celebrate(`${group}:${n}`, $("summary-hero"), won / Math.max(1, d.collective ? n : qpr) >= 2)) {
+    countUp($("summary-hero"), won, (v) => `+${v}`, 1000);
+  }
 }
+
+/** Once per finished round, however many times the summary re-renders. */
+const celebrate = (key: string, el: HTMLElement, big: boolean): boolean => {
+  if (key === shownSummary) return false;
+  shownSummary = key;
+  replay(el, "pop");
+  fx.fanfare();
+  if (big) confetti(el, 70);
+  return true;
+};
 
 /* ---------- game ---------- */
 
-$("btn-start").addEventListener("click", async () => {
+onTap("btn-start", async () => {
   if (!roomData) return;
-  try {
-    if (roomData.questionsPerPlayer === undefined) {
-      const saved = await configurePartyTransaction(db, ref(), myPlayerId!, { questionsPerPlayer: DEFAULT_QUESTIONS_PER_PLAYER });
-      if (!saved) return;
-    }
-    if (usesPartyFlow(roomData)) await startPartyTransaction(db, ref(), myPlayerId!);
-    else if (roomData.collective) await startCollectiveTransaction(db, ref());
-    else await startGameTransaction(db, ref());
-  } catch (err) { alert(t("Failed to start: ", "שגיאה בהתחלה: ") + (err as Error).message); }
+  if (roomData.questionsPerPlayer === undefined) {
+    const saved = await configurePartyTransaction(db, ref(), myPlayerId!, { questionsPerPlayer: DEFAULT_QUESTIONS_PER_PLAYER });
+    if (!saved) return;
+  }
+  if (usesPartyFlow(roomData)) await startPartyTransaction(db, ref(), myPlayerId!);
+  else if (roomData.collective) await startCollectiveTransaction(db, ref());
+  else await startGameTransaction(db, ref());
 });
 
-/* ---------- collective (up front) ---------- */
+/* ---------- card views ---------- */
 
-function renderSkipDots(left: number) {
-  const dots = $("skip-dots");
-  dots.innerHTML = "";
-  for (let i = 0; i < MAX_SKIPS; i++) {
-    const d = document.createElement("span");
-    d.className = "skip-dot" + (i < left ? "" : " used");
-    dots.append(d);
-  }
-}
+/* A view is built once per key and then left alone, so snapshots never interrupt typing, taps or animations. */
+let viewKey = "";
 
-const card = () => {
-  const c = document.createElement("div");
-  c.className = "q-card";
-  return c;
+const resetView = () => {
+  viewKey = "";
+  cancelReveal();
+  $("collect-list").replaceChildren();
 };
 
-const specLabels = (c: HTMLElement, left: string, right: string, leftHe?: string, rightHe?: string) => {
-  const labels = document.createElement("div");
-  labels.className = "spec-labels";
+const slideOut = (list: HTMLElement, old: HTMLElement) => {
+  if (reducedMotion()) return;
+  const ghost = old.cloneNode(true) as HTMLElement;
+  ghost.className = "q-ghost";
+  ghost.setAttribute("aria-hidden", "true");
+  ghost.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
+  ghost.inert = true;
+  list.append(ghost);
+  ghost.addEventListener("animationend", (e) => { if (e.target === ghost) ghost.remove(); });
+};
+
+const mountView = (key: string, build: () => HTMLElement): boolean => {
+  const full = `${getLang()}|${key}`;
+  if (viewKey === full) return false;
+  viewKey = full;
+  cancelReveal();
+  const list = $("collect-list");
+  const old = list.querySelector<HTMLElement>(".q-card");
+  const wasTyping = list.contains(document.activeElement) && document.activeElement instanceof HTMLInputElement;
+  const next = build();
+  next.classList.add("enter");
+  list.replaceChildren(next);
+  if (old) {
+    slideOut(list, old);
+    fx.swap();
+  }
+  /* keeps the phone keyboard open between consecutive clues */
+  if (wasTyping) next.querySelector("input")?.focus({ preventScroll: true });
+  return true;
+};
+
+const div = (cls: string, ...children: (Node | string)[]) => {
+  const el = document.createElement("div");
+  el.className = cls;
+  el.append(...children);
+  return el;
+};
+
+const para = (cls: string, text = "") => {
+  const p = document.createElement("p");
+  p.className = cls;
+  p.textContent = text;
+  return p;
+};
+
+const button = (cls: string, label: string, onTap: () => Promise<unknown>) => {
+  const b = document.createElement("button");
+  b.className = cls;
+  b.textContent = label;
+  b.addEventListener("click", () => act(b, onTap));
+  return b;
+};
+
+const specLabels = (it: Pick<SetupItem, "left" | "right" | "leftHe" | "rightHe">) => {
   const l = document.createElement("span");
   l.dir = "auto";
-  l.textContent = langLabel(left, leftHe);
+  l.textContent = langLabel(it.left, it.leftHe);
   const r = document.createElement("span");
   r.dir = "auto";
-  r.textContent = langLabel(right, rightHe);
-  labels.append(l, r);
-  c.append(labels);
+  r.textContent = langLabel(it.right, it.rightHe);
+  return div("spec-labels", l, r);
 };
 
-const miniDial = (c: HTMLElement, markerClass: string, pos: number) => {
-  const dial = document.createElement("div");
-  dial.className = "dial";
-  const bar = document.createElement("div");
-  bar.className = "dial-bar";
-  const m = document.createElement("div");
-  m.className = "marker " + markerClass;
-  m.style.left = `${pos}%`;
-  bar.append(m);
-  dial.append(bar);
-  c.append(dial);
-  return { bar, marker: m };
+const marker = (cls: string, pos: number) => {
+  const m = div("marker " + cls);
+  setPos(m, pos);
+  return m;
 };
 
-// Keep the reveal's clock across DOM rebuilds from snapshots and the 300ms timer.
-const revealClocks = new Map<string, number>();
-const animateReveal = (el: HTMLElement, key: string, points: number) => {
-  if (!revealClocks.has(key)) {
-    if (revealClocks.size >= 20) revealClocks.delete(revealClocks.keys().next().value!);
-    revealClocks.set(key, performance.now());
-  }
-  const elapsed = performance.now() - revealClocks.get(key)!;
-  el.classList.add("reveal-scene");
-  el.classList.toggle("reveal-hit", points === 4);
-  el.classList.toggle("reveal-settled", elapsed >= 1600);
-  if (el.dataset.revealKey !== key) {
-    el.dataset.revealKey = key;
-    el.style.setProperty("--reveal-elapsed", `${-elapsed}ms`);
-  }
+const dialWith = (...markers: HTMLElement[]) => {
+  const bar = div("dial-bar", ...markers);
+  return { bar, dial: div("dial", bar) };
 };
+
+const clueBox = (text: string) => div("clue-box", `“${text}”`);
+
+const waitingDots = () => div("waiting-dots", document.createElement("span"), document.createElement("span"), document.createElement("span"));
+
+/* ---------- reveal ---------- */
+
+const SWEEP_MS = 1100;
+let revealTimer = 0;
+let revealPending = false;
+
+const cancelReveal = () => {
+  clearTimeout(revealTimer);
+  revealPending = false;
+};
+
+const verdict = (pts: number): string =>
+  [
+    t("Way off…", "רחוק מאוד…"),
+    t("In the area", "באזור"),
+    t("Not bad!", "לא רע!"),
+    t("So close!", "כמעט בול!"),
+    t("Bullseye!", "בול!"),
+  ][pts];
+
+const showVerdict = (el: HTMLElement, pts: number) => {
+  el.dataset.pts = String(pts);
+  countUp(el, pts, (n) => `${verdict(pts)} ${t(`+${n} points`, `+${n} נקודות`)}`, 450);
+};
+
+/* scoring bands around the target; widths follow pointsFor */
+const addZones = (bar: HTMLElement, target: number) => {
+  bar.querySelector(".zones")?.remove();
+  const band = div("zones-band", ...[60, 40, 24, 12].map((w) => {
+    const z = document.createElement("i");
+    z.style.width = `${w}%`;
+    return z;
+  }));
+  band.style.left = `${target}%`;
+  bar.prepend(div("zones", band));
+};
+
+/** Sweep the target in from the far side, then show how it scored. `headline` gets the verdict; `details` fade in with it. */
+const playReveal = (bar: HTMLElement, targetEl: HTMLElement, target: number, pts: number, headline: HTMLElement | null, details: HTMLElement[]) => {
+  cancelReveal();
+  const sweep = reducedMotion() ? 0 : SWEEP_MS;
+  const from = target > 50 ? 0 : 100;
+  bar.querySelector(".zones")?.remove();
+  if (headline) headline.textContent = "\u00a0";
+  details.forEach((el) => el.classList.add("await"));
+  revealPending = true;
+  if (sweep) {
+    targetEl.animate(
+      [
+        { left: `${from}%`, opacity: 0 },
+        { left: `${from}%`, opacity: 1, offset: 0.12 },
+        { left: `${target}%`, opacity: 1 },
+      ],
+      { duration: sweep, easing: "cubic-bezier(.3,.1,.15,1)" },
+    );
+    fx.sweep(sweep);
+  }
+  revealTimer = window.setTimeout(() => {
+    revealPending = false;
+    addZones(bar, target);
+    replay(targetEl, "land");
+    if (headline) {
+      showVerdict(headline, pts);
+      replay(headline, "pop");
+    }
+    details.forEach((el) => el.classList.remove("await"));
+    fx.result(pts);
+    if (pts === 4) confetti(targetEl);
+    render();
+  }, sweep);
+};
+
+/* the score must not give the result away while the target is still moving */
+const paintScore = (id: string) => {
+  if (revealPending) return;
+  const el = $(id);
+  const text = chipScore(roomData!);
+  if (el.textContent === text) return;
+  el.textContent = text;
+  replay(el, "bump");
+};
+
+/* ---------- party (3+ players) ---------- */
 
 const formatPoints = (value: number): string => new Intl.NumberFormat(getLang() === "he" ? "he-IL" : "en-US", { maximumFractionDigits: 1 }).format(value);
 
@@ -697,6 +875,7 @@ function renderPartyStandings(list: HTMLElement, d: RoomData) {
 }
 
 async function runPartyAction(button: HTMLButtonElement, action: () => Promise<boolean>) {
+  button.classList.add("busy");
   button.dataset.busy = "true";
   button.disabled = true;
   try {
@@ -704,6 +883,7 @@ async function runPartyAction(button: HTMLButtonElement, action: () => Promise<b
     if (!ok) alert(t("The turn has changed. Please try again.", "התור השתנה, נסו שוב."));
   } catch (err) { alert(t("Failed: ", "שגיאה: ") + (err as Error).message); }
   finally {
+    button.classList.remove("busy");
     delete button.dataset.busy;
     if (roomData?.party && roomData.phase !== "summary") renderParty();
   }
@@ -720,9 +900,6 @@ function renderParty() {
   const guessers = party.order.filter((id) => id !== r.giver);
   show("party");
   $("party-code").textContent = `#${d.code}`;
-  $("party-score").textContent = competitive
-    ? t(`You: ${formatPoints(party.scores[me] ?? 0)}`, `הניקוד שלך: ${formatPoints(party.scores[me] ?? 0)}`)
-    : t(`Team: ${formatPoints(d.score)}`, `ביחד: ${formatPoints(d.score)}`);
   $("party-progress").textContent = t(
     `Round ${Math.ceil(party.n / partyQuestionCount(d))} · clue ${(party.n - 1) % partyQuestionCount(d) + 1} of ${partyQuestionCount(d)} · ${d.players[r.giver].name} gives the clue`,
     `סיבוב ${Math.ceil(party.n / partyQuestionCount(d))} · רמז ${(party.n - 1) % partyQuestionCount(d) + 1} מתוך ${partyQuestionCount(d)} · ${d.players[r.giver].name} נותן רמז`,
@@ -744,18 +921,18 @@ function renderParty() {
       ready.append(chip);
     });
   }
-  renderPartyStandings($("party-scores"), d);
   const content = $("party-content");
   const key = `${d.code}:${party.n}:${d.phase}:${getLang()}:${me}`;
   // Remote locks update readiness without replacing the active clue/range input.
   if (content.dataset.key !== key) {
     content.dataset.key = key;
-    content.replaceChildren();
-    const c = card();
-    specLabels(c, r.left, r.right, r.leftHe, r.rightHe);
-    if (r.clue) clueBox(c, r.clue);
+    cancelReveal();
+    const c = div("q-card enter", specLabels(r));
+    if (r.clue) c.append(clueBox(r.clue));
+    if ((d.phase === "clue" && giver) || (d.phase === "guess" && !giver && !locked)) fx.turn();
+    else if (d.phase !== "reveal") fx.swap();
     if (d.phase === "clue" && giver) {
-      miniDial(c, "target", r.target);
+      c.append(dialWith(marker("target", r.target)).dial);
       const hint = document.createElement("p");
       hint.className = "hint";
       hint.textContent = t(`Secret target: ${r.target}`, `המטרה הסודית: ${r.target}`);
@@ -778,7 +955,9 @@ function renderParty() {
       form.append(input, send);
       c.append(hint, form);
     } else if (d.phase === "guess" && !giver) {
-      const { bar, marker } = miniDial(c, "arrow", r.guesses[me] ?? 50);
+      const arrow = marker("arrow", r.guesses[me] ?? 50);
+      const { bar, dial } = dialWith(arrow);
+      dial.classList.add("guessing");
       const slider = document.createElement("input");
       slider.id = "party-guess";
       slider.type = "range";
@@ -791,43 +970,28 @@ function renderParty() {
       value.id = "party-guess-value";
       value.className = "hint";
       const sync = () => {
-        setPos(marker, Number(slider.value));
+        setPos(arrow, Number(slider.value));
+        arrow.dataset.value = slider.value;
         value.textContent = t(`Your guess: ${slider.value}`, `הניחוש שלך: ${slider.value}`);
       };
       slider.addEventListener("input", sync);
-      const pointer = (event: PointerEvent) => {
-        if (slider.disabled) return;
-        const rect = bar.getBoundingClientRect();
-        slider.value = String(Math.max(0, Math.min(100, Math.round((event.clientX - rect.left) / rect.width * 100))));
-        sync();
-      };
-      bar.addEventListener("pointerdown", (event) => { if (!slider.disabled) { bar.setPointerCapture(event.pointerId); pointer(event); } });
-      bar.addEventListener("pointermove", (event) => { if (bar.hasPointerCapture(event.pointerId)) pointer(event); });
+      bindDial(bar, () => !slider.disabled, (v) => { slider.value = String(Math.round(v)); sync(); });
       sync();
       const lock = document.createElement("button");
       lock.id = "party-lock";
       lock.className = "btn primary";
       lock.addEventListener("click", () => { void runPartyAction(lock, () => lockPartyGuessTransaction(db, ref(), me, party.n, Number(slider.value))); });
-      c.append(slider, value, lock);
+      c.append(dial, slider, value, lock);
     } else if (d.phase === "reveal") {
-      const dial = document.createElement("div");
-      dial.className = "dial party-reveal";
-      const bar = document.createElement("div");
-      bar.className = "dial-bar";
-      guessers.forEach((id, index) => {
-        const marker = document.createElement("span");
-        marker.className = "marker player-guess";
-        marker.textContent = safeAvatar(d.players[id].avatar);
-        marker.title = `${d.players[id].name}: ${r.guesses[id]}`;
-        marker.style.top = `${24 + index * 12}%`;
-        setPos(marker, r.guesses[id]);
-        bar.append(marker);
-      });
-      const target = document.createElement("span");
-      target.className = "marker target reveal";
-      setPos(target, r.target);
-      bar.append(target);
-      dial.append(bar);
+      const target = marker("target reveal", r.target);
+      const { bar, dial } = dialWith(...guessers.map((id, index) => {
+        const guess = marker("player-guess", r.guesses[id]);
+        guess.textContent = safeAvatar(d.players[id].avatar);
+        guess.title = `${d.players[id].name}: ${r.guesses[id]}`;
+        guess.style.top = `${24 + index * 12}%`;
+        return guess;
+      }), target);
+      dial.classList.add("party-reveal");
       c.append(dial);
       const points = document.createElement("div");
       points.className = "q-pts party-results";
@@ -846,7 +1010,7 @@ function renderParty() {
         points.append(team);
       }
       c.append(points);
-      animateReveal(c, `${d.code}:party:${party.n}`, party.awards[r.giver] === 4 ? 4 : 0);
+      playReveal(bar, target, r.target, giver ? Math.round(party.awards[me]) : pointsFor(r.target, r.guesses[me]), null, [points]);
       if (d.host === me) {
         const next = document.createElement("button");
         next.id = "party-next";
@@ -861,7 +1025,13 @@ function renderParty() {
       hint.textContent = d.phase === "clue" ? t("The target is secret. Your clue is on its way…", "המטרה סודית. עוד רגע מגיע הרמז…") : t("Watch who has locked their guess below.", "אפשר לראות למטה מי כבר נעל ניחוש.");
       c.append(hint);
     }
-    content.append(c);
+    content.replaceChildren(c);
+  }
+  if (!revealPending) {
+    $("party-score").textContent = competitive
+      ? t(`You: ${formatPoints(party.scores[me] ?? 0)}`, `הניקוד שלך: ${formatPoints(party.scores[me] ?? 0)}`)
+      : t(`Team: ${formatPoints(d.score)}`, `ביחד: ${formatPoints(d.score)}`);
+    renderPartyStandings($("party-scores"), d);
   }
   const slider = document.getElementById("party-guess") as HTMLInputElement | null;
   const lock = document.getElementById("party-lock") as HTMLButtonElement | null;
@@ -874,28 +1044,17 @@ function renderParty() {
   if (send) send.disabled = !!send.dataset.busy || !(document.getElementById("party-clue") as HTMLInputElement).value.trim();
 }
 
-const revealDial = (c: HTMLElement, target: number, guess: number) => {
-  const dial = document.createElement("div");
-  dial.className = "dial";
-  const bar = document.createElement("div");
-  bar.className = "dial-bar";
-  const g = document.createElement("div");
-  g.className = "marker arrow reveal";
-  g.style.left = `${guess}%`;
-  const t = document.createElement("div");
-  t.className = "marker target reveal";
-  t.style.left = `${target}%`;
-  bar.append(g, t);
-  dial.append(bar);
-  c.append(dial);
-};
+/* ---------- collective (up front) ---------- */
 
-const clueBox = (c: HTMLElement, text: string) => {
-  const box = document.createElement("div");
-  box.className = "clue-box";
-  box.textContent = `“${text}”`;
-  c.append(box);
-};
+function renderSkipDots(left: number) {
+  const dots = $("skip-dots");
+  dots.innerHTML = "";
+  for (let i = 0; i < MAX_SKIPS; i++) {
+    const d = document.createElement("span");
+    d.className = "skip-dot" + (i < left ? "" : " used");
+    dots.append(d);
+  }
+}
 
 const mySet = (d: RoomData) => {
   const st = d.setup!;
@@ -922,20 +1081,27 @@ const chipScore = (d: RoomData): string => {
   return String(banked);
 };
 
-function renderCollect() {
-  if (!roomData || !myPlayerId) return;
-  const d = roomData;
-  const st = d.setup;
-  if (!st) return;
+const collectHeader = (d: RoomData, title: string, progress: string) => {
   show("collect");
   $("collect-code").textContent = d.code;
-  $("collect-score").textContent = chipScore(d);
   $("collect-round").textContent = t(`Round ${d.group ?? 1}`, `סיבוב ${d.group ?? 1}`);
-  $("collect-title").textContent = t("Your spectra — write a clue", "הספקטרומים שלך — כתבו רמז");
-  const { mine, partner } = mySet(d);
-  const ps = st.byPlayer[myPlayerId!];
-  const skips = ps?.skips ?? MAX_SKIPS;
+  $("collect-title").textContent = title;
+  $("collect-progress").textContent = progress;
+};
+
+function renderCollect() {
+  const d = roomData;
+  if (!d?.setup || !myPlayerId) return;
+  const { st, mine, partner } = mySet(d);
+  const skips = st.byPlayer[myPlayerId]?.skips ?? MAX_SKIPS;
   const cur = mine.findIndex(([, it]) => it.clue.trim() === "");
+  collectHeader(
+    d,
+    t("Your spectra — write a clue", "הספקטרומים שלך — כתבו רמז"),
+    cur !== -1
+      ? t(`Spectrum ${cur + 1} of ${mine.length} — write a clue`, `ספקטרום ${cur + 1} מתוך ${mine.length} — כתבו רמז`)
+      : t("All your clues are in", "כל הרמזים שלך בפנים"),
+  );
   const allDone = allCluesDone(d);
   setTurnStatus(
     "collect-status",
@@ -948,247 +1114,181 @@ function renderCollect() {
   );
   $("skip-wrap").hidden = cur === -1;
   renderSkipDots(skips);
-  const list = $("collect-list");
-  if (cur !== -1) {
-    const [key] = mine[cur];
-    const active = document.activeElement;
-    if (active instanceof HTMLInputElement && active.dataset.clueKey === key && list.contains(active)) {
-      draftClues[key] = active.value;
-      $("collect-done").hidden = true;
-      return;
-    }
-  }
-  list.innerHTML = "";
   if (cur !== -1) {
     const [key, it] = mine[cur];
-    $("collect-progress").textContent = t(`Spectrum ${cur + 1} of ${mine.length} — write a clue`, `ספקטרום ${cur + 1} מתוך ${mine.length} — כתבו רמז`);
-    const c = card();
-    specLabels(c, it.left, it.right, it.leftHe, it.rightHe);
-    const badge = document.createElement("span");
-    badge.className = "badge";
-    badge.textContent = t(`Target: ${it.target}`, `מטרה: ${it.target}`);
-    const p = document.createElement("p");
-    p.className = "hint small-hint";
-    p.append(badge, t(" Give a clue that lands your partner near the target:", " תנו רמז שינחית את השותף ליד המטרה:"));
-    c.append(p);
-    miniDial(c, "target", it.target);
-    const input = document.createElement("input");
-    input.maxLength = 60;
-    input.dataset.clueKey = key;
-    input.placeholder = t("e.g. “Sunday morning”", "למשל: “בוקר של יום ראשון”");
-    input.value = draftClues[key] ?? it.clue;
-    const actions = document.createElement("div");
-    actions.className = "card-actions";
-    const send = document.createElement("button");
-    send.className = "btn primary";
-    send.textContent = t("Send clue", "שלחו רמז");
-    const syncSend = () => { send.disabled = !input.value.trim(); };
-    input.addEventListener("input", () => {
-      draftClues[key] = input.value;
-      syncSend();
-    });
-    send.addEventListener("click", async () => {
-      const v = input.value.trim();
-      if (!v) return;
-      try { await updateDoc(ref(), { [`setup.q.${key}.clue`]: v }); }
-      catch (e) { alert(t("Failed: ", "שגיאה: ") + (e as Error).message); }
-    });
-    actions.append(send);
-    const skip = document.createElement("button");
-    skip.className = "btn";
-    skip.textContent = t("Skip", "דלג");
-    skip.disabled = skips <= 0;
-    skip.addEventListener("click", () => {
-      pendingSkip = { code: d.code, pid: myPlayerId!, key, startedAt: st.startedAt, idx: it.idx, button: skip };
-      $("skip-confirm").hidden = false;
-      $("btn-cancel-skip").focus();
-    });
-    actions.append(skip);
-    c.append(input, actions);
-    list.append(c);
-    syncSend();
+    mountView(`clue:${st.startedAt}:${key}:${it.idx}`, () => clueCard(key, it, skips, st.startedAt));
   } else {
-    $("collect-progress").textContent = mine.length ? t("All your clues are in", "כל הרמזים שלך בפנים") : t("You skipped all of yours", "דילגת על כל הספקטרומים שלך");
+    mountView(`clues-done:${st.startedAt}`, () => {
+      const c = div("q-card", waitingDots());
+      c.classList.add("waiting-card");
+      return c;
+    });
   }
-  $("collect-done").hidden = false;
-  if (allDone) $("collect-done").textContent = t("All clues are in — starting the guessing stage…", "כל הרמזים בפנים — מתחילים בשלב הניחושים…");
-  else if (cur === -1) $("collect-done").textContent = t(`Waiting for ${partner?.name ?? "the other player"} to finish their clues…`, `מחכים ש${partner?.name ?? "השחקן השני"} יסיים את הרמזים…`);
-  else $("collect-done").hidden = true;
+  paintScore("collect-score");
+  $("collect-done").hidden = cur !== -1 && !allDone;
+  $("collect-done").textContent = allDone
+    ? t("All clues are in — starting the guessing stage…", "כל הרמזים בפנים — מתחילים בשלב הניחושים…")
+    : t(`Waiting for ${partner?.name ?? "the other player"} to finish their clues…`, `מחכים ש${partner?.name ?? "השחקן השני"} יסיים את הרמזים…`);
 }
 
-function renderGuess() {
-  if (!roomData || !myPlayerId) return;
-  const d = roomData;
-  const st = d.setup;
-  if (!st) return;
-  show("collect");
-  $("collect-code").textContent = d.code;
-  $("collect-score").textContent = chipScore(d);
-  $("collect-round").textContent = t(`Round ${d.group ?? 1}`, `סיבוב ${d.group ?? 1}`);
-  $("skip-wrap").hidden = true;
-  if (dragging) return;
-  const list = $("collect-list");
-  list.innerHTML = "";
+const clueCard = (key: string, it: SetupItem, skips: number, startedAt: number): HTMLElement => {
+  const badge = document.createElement("span");
+  badge.className = "badge";
+  badge.textContent = t(`Target: ${it.target}`, `מטרה: ${it.target}`);
+  const hint = para("hint small-hint");
+  hint.append(badge, t(" Give a clue that lands your partner near the target:", " תנו רמז שינחית את השותף ליד המטרה:"));
+  const input = document.createElement("input");
+  input.maxLength = 60;
+  input.placeholder = t("e.g. “Sunday morning”", "למשל: “בוקר של יום ראשון”");
+  input.autocomplete = "off";
+  input.enterKeyHint = "send";
+  input.value = draftClues[key] ?? "";
+  const send = button("btn primary", t("Send clue", "שלחו רמז"), async () => {
+    const v = input.value.trim();
+    if (v) await updateDoc(ref(), { [`setup.q.${key}.clue`]: v });
+  });
+  /* a tap on Send must not take focus from the input, or the phone keyboard closes */
+  send.addEventListener("mousedown", (e) => e.preventDefault());
+  const syncSend = () => { send.disabled = !input.value.trim(); };
+  input.addEventListener("input", () => {
+    draftClues[key] = input.value;
+    syncSend();
+  });
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) send.click(); });
+  const skip = button("btn", t("Skip", "דלג"), async () => {
+    pendingSkip = { code: roomCode!, pid: myPlayerId!, key, startedAt, idx: it.idx, button: skip };
+    $("skip-confirm").hidden = false;
+    $("btn-cancel-skip").focus();
+  });
+  skip.disabled = skips <= 0;
+  syncSend();
+  return div("q-card", specLabels(it), hint, dialWith(marker("target", it.target)).dial, input, div("card-actions", send, skip));
+};
+
+/** The result of the guess that was just locked; auto-advances, or on Continue. */
+const showAnswer = (d: RoomData, key: string, it: SetupItem) => {
+  setTurnStatus("collect-status", "success", t("Guess revealed", "הניחוש נחשף"));
+  collectHeader(d, t("How did you do?", "איך יצא לך?"), t("Next question in a moment…", "השאלה הבאה עוד רגע…"));
   $("collect-done").hidden = true;
-  const { entries, theirs } = mySet(d);
-  const latest = latestAnswer(d);
-  if (latest && Date.now() - latest.it.answerAt! < REVEAL_MS) {
-    setTurnStatus("collect-status", "success", t("Guess revealed", "הניחוש נחשף"));
-    $("collect-title").textContent = t("How did you do?", "איך יצא לך?");
-    $("collect-progress").textContent = t("Next question in a moment…", "השאלה הבאה עוד רגע…");
-    const it = latest.it;
-    const c = card();
-    specLabels(c, it.left, it.right, it.leftHe, it.rightHe);
-    clueBox(c, it.clue);
-    revealDial(c, it.target, it.answer ?? 50);
-    animateReveal(c, `${d.code}:${st.startedAt}:answer:${latest.key}`, pointsFor(it.target, it.answer ?? 50));
+  mountView(`answer:${d.setup!.startedAt}:${key}`, () => {
+    const guess = it.answer ?? 50;
+    const target = marker("target reveal", it.target);
+    const { bar, dial } = dialWith(marker("arrow reveal", guess), target);
     const guesser = Object.keys(d.players).find((p) => p !== it.by)!;
     const who = guesser === myPlayerId ? t("You", "אתה") : d.players[guesser]?.name ?? t("They", "השני");
-    const pts = document.createElement("p");
-    pts.className = "q-pts";
-    const p = pointsFor(it.target, it.answer ?? 50);
-    pts.textContent = t(`${who} guessed ${it.answer} — target was ${it.target} → +${p} pts`, `${who} ניחש ${it.answer} — המטרה הייתה ${it.target} → +${p} נקודות`);
-    c.append(pts);
-    list.append(c);
-    return;
-  }
-  const nextGlobal = entries.find(([, it]) => it.answer == null);
-  if (!nextGlobal) {
-    setTurnStatus("collect-status", "success", t("All guesses are in", "כל הניחושים בפנים"));
-    $("collect-title").textContent = t("All guesses are in", "כל הניחושים בפנים");
-    $("collect-progress").textContent = t("All guesses are in — opening the review…", "כל הניחושים בפנים — פותחים את הסיכום…");
-    return;
-  }
-  const guesser = Object.keys(d.players).find((p) => p !== nextGlobal[1].by)!;
-  if (guesser === myPlayerId) {
-    setTurnStatus("collect-status", "action", t("Your turn — place the arrow", "התור שלך — מקמו את החץ"));
-    $("collect-title").textContent = t("Your turn — guess the targets", "התור שלך — נחשו את המטרות");
-    const cur = theirs.findIndex(([, it]) => it.answer == null);
-    const [key, it] = theirs[cur];
-    $("collect-progress").textContent = t(`Guessing ${cur + 1} of ${theirs.length}`, `מנחש ${cur + 1} מתוך ${theirs.length}`);
-    const c = card();
-    specLabels(c, it.left, it.right, it.leftHe, it.rightHe);
-    clueBox(c, it.clue);
-    const { bar, marker } = miniDial(c, "arrow", draftGuesses[key] ?? 50);
-    const val = document.createElement("p");
-    val.className = "hint";
-    val.textContent = t(`Your guess: ${Math.round(draftGuesses[key] ?? 50)}`, `הניחוש שלך: ${Math.round(draftGuesses[key] ?? 50)}`);
-    c.append(val);
-    const move = (e: PointerEvent) => {
-      const rect = bar.getBoundingClientRect();
-      let x = e.clientX - rect.left;
-      x = Math.max(0, Math.min(rect.width, x));
-      draftGuesses[key] = (x / rect.width) * 100;
-      marker.style.left = `${draftGuesses[key]}%`;
-      val.textContent = t(`Your guess: ${Math.round(draftGuesses[key])}`, `הניחוש שלך: ${Math.round(draftGuesses[key])}`);
-    };
-    bar.addEventListener("pointerdown", (e) => { dragging = true; bar.setPointerCapture(e.pointerId); move(e); });
-    bar.addEventListener("pointermove", (e) => { if (dragging) move(e); });
-    bar.addEventListener("pointerup", () => { dragging = false; render(); });
-    bar.addEventListener("pointercancel", () => { dragging = false; render(); });
-    const actions = document.createElement("div");
-    actions.className = "card-actions";
-    const lock = document.createElement("button");
-    lock.className = "btn primary";
-    lock.textContent = t("Lock guess", "נעילת ניחוש");
-    lock.addEventListener("click", async () => {
-      try { await updateDoc(ref(), { [`setup.q.${key}.answer`]: Math.round(draftGuesses[key] ?? 50), [`setup.q.${key}.answerAt`]: Date.now() }); }
-      catch (e) { alert(t("Failed: ", "שגיאה: ") + (e as Error).message); }
+    const p = pointsFor(it.target, guess);
+    const points = para("points");
+    const detail = para("q-pts", t(`${who} guessed ${guess} — target was ${it.target} → +${p} pts`, `${who} ניחש ${guess} — המטרה הייתה ${it.target} → +${p} נקודות`));
+    const go = button("btn timed", t("Continue", "המשך"), async () => {
+      revealUntil = 0;
+      render();
     });
-    actions.append(lock);
-    c.append(actions);
-    list.append(c);
+    go.style.setProperty("--wait", `${Math.max(0, revealUntil - Date.now())}ms`);
+    const actions = div("card-actions", go);
+    playReveal(bar, target, it.target, p, points, [detail, actions]);
+    return div("q-card", specLabels(it), clueBox(it.clue), dial, points, detail, actions);
+  });
+};
+
+function renderGuess() {
+  const d = roomData;
+  if (!d?.setup || !myPlayerId) return;
+  $("skip-wrap").hidden = true;
+  $("collect-done").hidden = true;
+  const { st, entries, theirs } = mySet(d);
+  const latest = latestAnswer(d);
+  const next = entries.find(([, it]) => it.answer == null);
+  if (latest && !revealElapsed()) {
+    showAnswer(d, latest.key, latest.it);
+  } else if (!next) {
+    renderReveal();
+    return;
   } else {
-    setTurnStatus(
-      "collect-status",
-      "waiting",
-      t(`Waiting for ${d.players[guesser]?.name ?? "the other player"}…`, `מחכים ל${d.players[guesser]?.name ?? "השחקן השני"}…`),
-    );
-    $("collect-title").textContent = t(`Waiting for ${d.players[guesser]?.name ?? "the other player"}…`, `מחכים ל${d.players[guesser]?.name ?? "השחקן השני"}…`);
-    $("collect-progress").textContent = "";
-    const c = card();
-    c.classList.add("waiting-card");
-    const title = document.createElement("p");
-    title.className = "hint";
-    title.id = "waiting-title";
-    title.textContent = t(`${d.players[guesser]?.name ?? "The other player"} is answering…`, `${d.players[guesser]?.name ?? "השחקן השני"} עונה…`);
-    c.append(title);
-    const dots = document.createElement("div");
-    dots.className = "waiting-dots";
-    dots.append(document.createElement("span"), document.createElement("span"), document.createElement("span"));
-    c.append(dots);
-    const it = nextGlobal[1];
-    specLabels(c, it.left, it.right, it.leftHe, it.rightHe);
-    clueBox(c, it.clue);
-    const hint = document.createElement("p");
-    hint.className = "hint small-hint";
-    hint.textContent = t("Your turn comes right after.", "התור שלך מיד אחרי.");
-    c.append(hint);
-    list.append(c);
+    const [key, it] = next;
+    const guesser = Object.values(d.players).find((p) => p.id !== it.by)!;
+    if (guesser.id === myPlayerId) {
+      setTurnStatus("collect-status", "action", t("Your turn — place the arrow", "התור שלך — מקמו את החץ"));
+      const cur = theirs.findIndex(([k]) => k === key);
+      collectHeader(d, t("Your turn — guess the targets", "התור שלך — נחשו את המטרות"), t(`Guessing ${cur + 1} of ${theirs.length}`, `מנחש ${cur + 1} מתוך ${theirs.length}`));
+      if (mountView(`guess:${st.startedAt}:${key}`, () => guessCard(key, it))) fx.turn();
+    } else {
+      setTurnStatus("collect-status", "waiting", t(`Waiting for ${guesser.name}…`, `מחכים ל${guesser.name}…`));
+      collectHeader(d, t(`Waiting for ${guesser.name}…`, `מחכים ל${guesser.name}…`), "");
+      mountView(`wait:${st.startedAt}:${key}`, () => {
+        const title = para("hint", t(`${guesser.name} is answering…`, `${guesser.name} עונה…`));
+        title.id = "waiting-title";
+        const c = div("q-card", title, waitingDots(), specLabels(it), clueBox(it.clue), para("hint small-hint", t("Your turn comes right after.", "התור שלך מיד אחרי.")));
+        c.classList.add("waiting-card");
+        return c;
+      });
+    }
   }
+  paintScore("collect-score");
 }
 
+const guessCard = (key: string, it: SetupItem): HTMLElement => {
+  const arrow = marker("arrow", draftGuesses[key] ?? 50);
+  const { bar, dial } = dialWith(arrow);
+  dial.classList.add("guessing");
+  const paint = () => {
+    const v = draftGuesses[key] ?? 50;
+    setPos(arrow, v);
+    arrow.dataset.value = String(Math.round(v));
+  };
+  paint();
+  bindDial(bar, () => true, (v) => { draftGuesses[key] = v; paint(); });
+  const lock = button("btn primary", t("Lock guess", "נעילת ניחוש"), () =>
+    updateDoc(ref(), { [`setup.q.${key}.answer`]: Math.round(draftGuesses[key] ?? 50), [`setup.q.${key}.answerAt`]: Date.now() }));
+  return div("q-card", specLabels(it), clueBox(it.clue), para("hint small-hint", t("Drag the arrow to where the target is:", "גררו את החץ למקום שבו המטרה:")), dial, div("card-actions", lock));
+};
+
+/** One-screen recap of the whole round. */
 function renderReveal() {
-  if (!roomData || !myPlayerId) return;
   const d = roomData;
-  const st = d.setup;
-  if (!st) return;
-  show("collect");
-  $("collect-code").textContent = d.code;
-  $("collect-score").textContent = chipScore(d);
-  $("collect-round").textContent = t(`Round ${d.group ?? 1}`, `סיבוב ${d.group ?? 1}`);
-  setTurnStatus("collect-status", "success", t("Round review", "סיכום הסיבוב"));
-  $("collect-title").textContent = t("Review — how close were you?", "סיכום — כמה קרובים הייתם?");
+  if (!d?.setup || !myPlayerId) return;
+  const latest = latestAnswer(d);
   $("skip-wrap").hidden = true;
-  const entries = Object.entries(st.q);
-  const count = entries.length;
-  const idx = Math.min(st.reviewIdx ?? 0, Math.max(0, count - 1));
-  $("collect-progress").textContent = count ? t(`Review ${idx + 1} of ${count}`, `סיכום ${idx + 1} מתוך ${count}`) : t("No questions this round", "אין שאלות בסיבוב הזה");
-  const list = $("collect-list");
-  list.innerHTML = "";
-  const c = card();
-  if (count) {
-    const [, it] = entries[idx];
-    specLabels(c, it.left, it.right, it.leftHe, it.rightHe);
-    clueBox(c, it.clue);
-    revealDial(c, it.target, it.answer ?? 50);
-    animateReveal(c, `${d.code}:${st.startedAt}:review:${idx}`, pointsFor(it.target, it.answer ?? 50));
-    const pts = document.createElement("p");
-    pts.className = "q-pts";
-    const p = pointsFor(it.target, it.answer ?? 50);
-    pts.textContent = t(`Target ${it.target} vs guess ${it.answer ?? "—"} — off by ${Math.abs(it.target - (it.answer ?? 50))} → +${p} pts`, `מטרה ${it.target} לעומת ניחוש ${it.answer ?? "—"} — במרחק ${Math.abs(it.target - (it.answer ?? 50))} → +${p} נקודות`);
-    c.append(pts);
+  if (latest && !revealElapsed()) {
+    showAnswer(d, latest.key, latest.it);
+    paintScore("collect-score");
+    return;
   }
-  if (d.host === myPlayerId) {
-    const actions = document.createElement("div");
-    actions.className = "card-actions";
-    const next = document.createElement("button");
-    next.className = "btn primary";
-    next.textContent = count ? (idx + 1 >= count ? t("Finish review", "סיום סיכום") : t("Next", "הבא")) : t("See results", "הצגת תוצאות");
-    next.addEventListener("click", async () => {
-      try { await reviewNextTransaction(db, ref(), myPlayerId!); }
-      catch (e) { alert(t("Failed: ", "שגיאה: ") + (e as Error).message); }
-    });
-    actions.append(next);
-    if (count) {
-      const skip = document.createElement("button");
-      skip.className = "btn";
-      skip.textContent = t("Skip review", "דילוג על הסיכום");
-      skip.addEventListener("click", async () => {
-        try { await reviewSkipTransaction(db, ref(), myPlayerId!); }
-        catch (e) { alert(t("Failed: ", "שגיאה: ") + (e as Error).message); }
-      });
-      actions.append(skip);
-    }
-    c.append(actions);
-  } else {
-    const hint = document.createElement("p");
-    hint.className = "hint small-hint";
-    hint.textContent = t("The host is driving the review.", "המארח מוביל את הסיכום.");
-    c.append(hint);
-  }
-  list.append(c);
+  setTurnStatus("collect-status", "success", t("Round review", "סיכום הסיבוב"));
+  const items = setupQList(d.setup.q);
+  const total = items.reduce((s, it) => s + pointsFor(it.target, it.answer ?? 50), 0);
+  collectHeader(d, t("Review — how close were you?", "סיכום — כמה קרובים הייתם?"), t(`${items.length} questions · +${total} points`, `${items.length} שאלות · +${total} נקודות`));
   $("collect-done").hidden = true;
+  mountView(`recap:${d.setup.startedAt}`, () => {
+    const rows = items.map((it, i) => {
+      const guess = it.answer ?? 50;
+      const p = pointsFor(it.target, guess);
+      const { bar, dial } = dialWith(marker("arrow reveal", guess), marker("target reveal", it.target));
+      addZones(bar, it.target);
+      const pts = document.createElement("b");
+      pts.className = "recap-pts";
+      pts.dataset.pts = String(p);
+      pts.textContent = `+${p}`;
+      const clue = document.createElement("span");
+      clue.textContent = `“${it.clue}”`;
+      const row = div("recap-row", div("recap-head", clue, pts), specLabels(it), dial);
+      row.style.setProperty("--i", String(i));
+      return row;
+    });
+    const c = div("q-card", ...rows);
+    c.classList.add("recap");
+    if (d.host === myPlayerId) {
+      const results = button("btn primary", t("See results", "הצגת תוצאות"), () => reviewSkipTransaction(db, ref(), myPlayerId!));
+      results.id = "btn-results";
+      c.append(div("card-actions", results));
+    } else {
+      c.append(para("hint small-hint", t("Waiting for the host to continue…", "מחכים שהמארח ימשיך…")));
+    }
+    return c;
+  });
+  /* the recap can show a moment before the room itself reaches the reveal phase */
+  const results = document.getElementById("btn-results") as HTMLButtonElement | null;
+  if (results) results.disabled = d.phase !== "reveal";
+  paintScore("collect-score");
 }
 
 $("btn-leave-collect").addEventListener("click", confirmLeave);
@@ -1218,7 +1318,6 @@ function renderGame() {
   }
 
   $("game-code").textContent = d.code;
-  $("score").textContent = chipScore(d);
   $("round-num").textContent = String(r.n);
   $("round-group").textContent = String(Math.max(1, Math.ceil(r.n / roundQuestionCount(d))));
   $("round-info").textContent = t(`${d.players[r.giver].name} gives the clue${isGiver ? " — that's you" : ""}`, `${d.players[r.giver].name} נותן רמז${isGiver ? " — זה אתה" : ""}`);
@@ -1227,6 +1326,17 @@ function renderGame() {
 
   $("clue-box").hidden = !r.clue;
   $("clue-text").textContent = r.clue;
+
+  const stage = `${r.n}:${d.phase}`;
+  const newStage = stage !== shownRound;
+  const newQuestion = shownRound.split(":")[0] !== String(r.n);
+  shownRound = stage;
+  if (newStage) {
+    cancelReveal();
+    $("dial-bar").querySelector(".zones")?.remove();
+    if ((cluePhase && isGiver) || (guessPhase && isGuesser)) fx.turn();
+  }
+  if (newQuestion) replay($("game-question"), "enter");
 
   /* markers */
   $("target-marker").hidden = !isGiver || revealPhase;
@@ -1241,8 +1351,9 @@ function renderGame() {
       resetRoundN = r.n;
     }
     setPos($("guess-arrow"), draftGuess);
-    $("guess-value").textContent = String(Math.round(draftGuess));
+    $("guess-arrow").dataset.value = String(Math.round(draftGuess));
   }
+  $("dial-bar").parentElement!.classList.toggle("guessing", isGuesser && guessPhase);
   $("reveal-guess").hidden = !revealPhase;
   $("reveal-target").hidden = !revealPhase;
   if (revealPhase && r.guess != null) {
@@ -1251,15 +1362,7 @@ function renderGame() {
     $("reveal-clue-line").hidden = !r.clue;
     $("reveal-clue").textContent = r.clue;
     $("reveal-delta").textContent = t(`Target ${r.target} vs guess ${r.guess} — off by ${Math.abs(r.target - r.guess)}`, `מטרה ${r.target} לעומת ניחוש ${r.guess} — במרחק ${Math.abs(r.target - r.guess)}`);
-    const pts = pointsFor(r.target, r.guess);
-    const revealKey = `${d.code}:round:${r.n}`;
-    animateReveal($("dial-bar"), revealKey, pts);
-    animateReveal($("reveal-panel"), revealKey, pts);
-    $("reveal-points").textContent = pts > 0 ? t(`+${pts} points`, `+${pts} נקודות`) : t("+0 points", "+0 נקודות");
-  }
-  if (!revealPhase) {
-    $("dial-bar").classList.remove("reveal-scene", "reveal-hit", "reveal-settled");
-    $("reveal-panel").classList.remove("reveal-scene", "reveal-hit", "reveal-settled");
+    if (newStage) playReveal($("dial-bar"), $("reveal-target"), r.target, pointsFor(r.target, r.guess), $("reveal-points"), [$("reveal-delta")]);
   }
 
   /* panels */
@@ -1275,77 +1378,83 @@ function renderGame() {
   }
   $("reveal-panel").hidden = !revealPhase;
   $("btn-next").textContent = (r.n % roundQuestionCount(d) === 0) ? t("Finish round", "סיום סיבוב") : t("Next question", "שאלה הבאה");
+  paintScore("score");
 }
 
-$("btn-continue").addEventListener("click", async () => {
+onTap("btn-continue", async () => {
   const d = roomData;
   if (!d) return;
   if (d.party) {
-    try { await advancePartyTransaction(db, ref(), myPlayerId!, d.party.n, "summary"); }
-    catch (err) { alert(t("Failed: ", "שגיאה: ") + (err as Error).message); }
+    await advancePartyTransaction(db, ref(), myPlayerId!, d.party.n, "summary");
     return;
   }
   const n = d.round?.n ?? (d.collective ? 0 : null);
-  if (n == null) return;
-  try {
-    await continueTransaction(db, ref(), n);
-  } catch (err) { alert(t("Failed: ", "שגיאה: ") + (err as Error).message); }
+  if (n != null) await continueTransaction(db, ref(), n);
 });
 
-$("btn-send").addEventListener("click", async () => {
-  const clue = ($("clue-input") as HTMLInputElement).value.trim();
-  if (!clue) return;
-  try {
-    await updateDoc(ref(), { phase: "guess", "round.clue": clue });
-    ($("clue-input") as HTMLInputElement).value = "";
-  } catch (err) { alert(t("Failed: ", "שגיאה: ") + (err as Error).message); }
+onTap("btn-send", async () => {
+  const input = $("clue-input") as HTMLInputElement;
+  const clue = input.value.trim();
+  if (!clue) { input.focus(); return; }
+  await updateDoc(ref(), { phase: "guess", "round.clue": clue });
+  input.value = "";
 });
+$("clue-input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) $("btn-send").click(); });
 
-$("btn-lock").addEventListener("click", async () => {
-  try {
-    await updateDoc(ref(), { phase: "reveal", "round.guess": Math.round(draftGuess) });
-  } catch (err) { alert(t("Failed: ", "שגיאה: ") + (err as Error).message); }
-});
+onTap("btn-lock", () => updateDoc(ref(), { phase: "reveal", "round.guess": Math.round(draftGuess) }));
 
-$("btn-next").addEventListener("click", async () => {
+onTap("btn-next", async () => {
   const n = roomData?.round?.n;
-  if (!n) return;
-  try {
-    await nextRoundTransaction(db, ref(), n);
-  } catch (err) { alert(t("Failed: ", "שגיאה: ") + (err as Error).message); }
+  if (n) await nextRoundTransaction(db, ref(), n);
 });
 
 /* ---------- dial ---------- */
 
-const dialBar = $("dial-bar");
-let dragging = false;
-const move = (e: PointerEvent) => {
-  if (!roomData || roomData.phase !== "guess" || roomData.round?.guesser !== myPlayerId) return;
-  const rect = dialBar.getBoundingClientRect();
-  let x = e.clientX - rect.left;
-  x = Math.max(0, Math.min(rect.width, x));
-  draftGuess = (x / rect.width) * 100;
-  setPos($("guess-arrow"), draftGuess);
-  $("guess-value").textContent = String(Math.round(draftGuess));
-};
-dialBar.addEventListener("pointerdown", (e) => {
-  dragging = true;
-  dialBar.setPointerCapture(e.pointerId);
-  move(e);
-});
-dialBar.addEventListener("pointermove", (e) => { if (dragging) move(e); });
-dialBar.addEventListener("pointerup", () => { dragging = false; });
-dialBar.addEventListener("pointercancel", () => { dragging = false; });
+/** Drag or tap anywhere on the bar. A tap glides (CSS transition); a drag follows the finger exactly. */
+function bindDial(bar: HTMLElement, enabled: () => boolean, onMove: (v: number) => void) {
+  let pointer: number | null = null;
+  let lastTick = 0;
+  const move = (e: PointerEvent) => {
+    const rect = bar.getBoundingClientRect();
+    const v = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
+    onMove(v);
+    const tick = Math.round(v / 5);
+    if (tick !== lastTick) fx.tick();
+    lastTick = tick;
+  };
+  bar.addEventListener("pointerdown", (e) => {
+    if (pointer !== null || !enabled()) return;
+    pointer = e.pointerId;
+    bar.setPointerCapture(e.pointerId);
+    move(e);
+  });
+  bar.addEventListener("pointermove", (e) => {
+    if (e.pointerId !== pointer || !enabled()) return;
+    bar.classList.add("dragging");
+    move(e);
+  });
+  const end = (e: PointerEvent) => {
+    if (e.pointerId !== pointer) return;
+    pointer = null;
+    bar.classList.remove("dragging");
+  };
+  bar.addEventListener("pointerup", end);
+  bar.addEventListener("pointercancel", end);
+}
 
-let interacting = false;
-window.addEventListener("pointerdown", () => { interacting = true; });
-window.addEventListener("pointerup", () => { interacting = false; });
-window.addEventListener("pointercancel", () => { interacting = false; });
-window.addEventListener("blur", () => { interacting = false; });
+bindDial(
+  $("dial-bar"),
+  () => roomData?.phase === "guess" && roomData.round?.guesser === myPlayerId,
+  (v) => {
+    draftGuess = v;
+    setPos($("guess-arrow"), v);
+    $("guess-arrow").dataset.value = String(Math.round(v));
+  },
+);
 
+/* moves the timed result on to the next question */
 setInterval(() => {
-  if (!roomData || interacting) return;
-  if (roomData.phase === "reveal" || (roomData.collective && roomData.phase === "guess")) render();
+  if (roomData?.collective && (roomData.phase === "guess" || roomData.phase === "reveal")) render();
 }, 300);
 
 show("home");
