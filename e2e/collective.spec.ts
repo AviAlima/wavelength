@@ -136,9 +136,9 @@ test("up-front flow: spectra one at a time, turns alternate, recap shows on both
     const room2 = (await (await fetch(roomUrl(code))).json()).fields;
     expect(Number(room2.score.integerValue ?? room2.score.doubleValue)).toBe(expected);
   } finally {
-    for (const c of codes) await deleteRoom(c);
     await ctxHost.close();
     await ctxGuest.close();
+    for (const c of codes) await deleteRoom(c);
   }
 });
 
@@ -226,9 +226,9 @@ test("skipping a spectrum deals a fresh one in its place — the question count 
     expect(dbScore).toBe(expected);
     await expect(host.locator("#summary-total")).toContainText("Total score: " + expected);
   } finally {
-    for (const c of codes) await deleteRoom(c);
     await ctxHost.close();
     await ctxGuest.close();
+    for (const c of codes) await deleteRoom(c);
   }
 });
 
@@ -283,9 +283,9 @@ test("typing a clue survives the partner's updates; the score stays hidden until
     await expect(host.locator("#collect-list .points")).toHaveText("Bullseye! +4 points");
     await expect(host.locator("#collect-score")).toHaveText("0 (+4)");
   } finally {
-    for (const c of codes) await deleteRoom(c);
     await ctxHost.close();
     await ctxGuest.close();
+    for (const c of codes) await deleteRoom(c);
   }
 });
 
@@ -310,9 +310,9 @@ test("a reaction floats up on the other player's screen without disturbing their
     await expect(input).toHaveValue("half a");
     await expect(input).toBeFocused();
   } finally {
-    if (code) await deleteRoom(code);
     await ctxHost.close();
     await ctxGuest.close();
+    if (code) await deleteRoom(code);
   }
 });
 

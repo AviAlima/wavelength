@@ -83,9 +83,9 @@ test("full round flow: clue -> guess -> reveal -> next round with alternating gi
     await expect(host.locator("#score")).toHaveText(String(expected));
     await expect(guesser.locator("#guess-arrow")).toBeHidden();
   } finally {
-    for (const c of codes) await deleteRoom(c);
     await ctxHost.close();
     await ctxGuest.close();
+    for (const c of codes) await deleteRoom(c);
   }
 });
 
@@ -147,9 +147,9 @@ test("round summary after N questions, then continue with accumulated score", as
     const totalAfter = (await host.textContent("#score"))!;
     expect(totalAfter).toBe(totalBefore.replace("Total score: ", ""));
   } finally {
-    for (const c of codes) await deleteRoom(c);
     await ctxHost.close();
     await ctxGuest.close();
+    for (const c of codes) await deleteRoom(c);
   }
 });
 
@@ -192,9 +192,9 @@ test("host can limit the game to chosen categories; every spectrum is from them"
       await expect(host.locator("#round-num")).toHaveText(String(q + 2));
     }
   } finally {
-    for (const c of codes) await deleteRoom(c);
     await ctxHost.close();
     await ctxGuest.close();
+    for (const c of codes) await deleteRoom(c);
   }
 });
 
@@ -222,10 +222,10 @@ test("leave buttons ask for confirmation before leaving", async ({ page }) => {
 
 test("version footer is displayed", async ({ page }: { page: Page }) => {
   await openHome(page, "Avi");
-  await expect(page.locator("#version")).toHaveText("2.0.0");
+  await expect(page.locator("#version")).toHaveText("2.0.1");
   const update = page.getByRole("button", { name: "Update version" });
   await expect(update).toBeVisible();
   await update.click();
   await page.waitForURL(/\?refresh=\d+$/);
-  await expect(page.locator("#version")).toHaveText("2.0.0");
+  await expect(page.locator("#version")).toHaveText("2.0.1");
 });

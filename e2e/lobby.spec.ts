@@ -75,9 +75,9 @@ test("two separate devices join as two players; host starts, guest waits", async
     await expect(host.locator("#screen-game")).toBeVisible();
     await expect(guest.locator("#screen-game")).toBeVisible();
   } finally {
-    for (const c of codes) await deleteRoom(c);
     await ctxA.close();
     await ctxB.close();
+    for (const c of codes) await deleteRoom(c);
   }
 });
 
@@ -101,8 +101,8 @@ test("duplicated tab from home joins as a second player (the shared-identity bug
     await expect(tabB.locator(".player-row")).toHaveCount(2);
     await expect(tabA.locator("#btn-start")).toBeEnabled();
   } finally {
-    for (const c of codes) await deleteRoom(c);
     await ctx.close();
+    for (const c of codes) await deleteRoom(c);
   }
 });
 
@@ -136,9 +136,9 @@ test("name is required for both joining and creating", async ({ browser }) => {
     await expect(guest.locator("#screen-lobby")).toBeVisible();
     await expect(guest.locator(".player-row").filter({ hasText: "Babi (you)" })).toHaveCount(1);
   } finally {
-    for (const c of codes) await deleteRoom(c);
     await ctxHost.close();
     await ctxGuest.close();
+    for (const c of codes) await deleteRoom(c);
   }
 });
 
@@ -161,7 +161,7 @@ test("reload keeps identity and does not duplicate the player", async ({ browser
     await expect(page.locator(".player-row")).toHaveCount(1);
     await expect(page.locator(".player-row")).toContainText("Avi (you)");
   } finally {
-    for (const c of codes) await deleteRoom(c);
     await ctx.close();
+    for (const c of codes) await deleteRoom(c);
   }
 });

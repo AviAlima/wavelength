@@ -29,12 +29,11 @@ for (const who of ["host", "guest"] as const) {
       expect(who === "host" ? hostAlerts : guestAlerts).toEqual([]);
       expect(who === "host" ? guestAlerts : hostAlerts).toEqual(["Another player left and the party closed."]);
     } finally {
-      if (code) await deleteRoom(code);
       await Promise.all([a.close(), b.close()]);
+      if (code) await deleteRoom(code);
     }
   });
 }
-
 test("a lobby guest leaving only notifies the host and keeps the room open", async ({ browser }) => {
   const a = await browser.newContext();
   const b = await browser.newContext();
@@ -57,7 +56,7 @@ test("a lobby guest leaving only notifies the host and keeps the room open", asy
     await expect(host.locator(".player-row")).toHaveCount(1);
     expect(alerts).toEqual([]);
   } finally {
-    if (code) await deleteRoom(code);
     await Promise.all([a.close(), b.close()]);
+    if (code) await deleteRoom(code);
   }
 });

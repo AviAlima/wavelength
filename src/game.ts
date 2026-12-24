@@ -9,7 +9,7 @@ import { createDial, bindDial, swingNeedle, moveTarget, type Dial } from "./dial
 import { themeFor, homeTheme, setWaveSync, stirWaves, bigMoment, flash, intro, toast, clearOverlays, flyPoints, floatReaction } from "./stage.js";
 import { usesPartyFlow, partyQuestionCount, configurePartyTransaction, joinPlayerTransaction, startPartyTransaction, sendPartyClueTransaction, lockPartyGuessTransaction, advancePartyTransaction, type ScoringMode } from "./party-logic.js";
 
-const VERSION = "2.0.0";
+const VERSION = "2.0.1";
 document.getElementById("version")!.textContent = VERSION;
 
 document.getElementById("btn-update-version")!.addEventListener("click", () => {
@@ -381,6 +381,8 @@ async function leaveRoom(remoteClosed = false) {
   roomCode = null;
   roomData = null;
   pendingSkip = null;
+  unsaved = {};
+  settingsSave = null;
   $("skip-confirm").hidden = true;
   draftClues = {};
   draftGuesses = {};
@@ -472,12 +474,50 @@ $("btn-confirm-skip").addEventListener("click", async () => {
   }
 });
 
-document.querySelectorAll<HTMLButtonElement>(".qpr-option").forEach((button) => button.addEventListener("click", async () => {
-  const v = Number(button.dataset.value);
-  if (!roomCode || !myPlayerId) return;
-  try { await configurePartyTransaction(db, ref(), myPlayerId, { questionsPerPlayer: v }); }
-  catch (e) { alert(t("Failed: ", "שגיאה: ") + (e as Error).message); }
-}));
+/* Room settings show at once and are saved behind the scenes; a failed save puts the old choice back. */
+type RoomSettings = Parameters<typeof configurePartyTransaction>[3];
+let unsaved: RoomSettings = {};
+let settingsSave: Promise<boolean> | null = null;
+
+const saveSettings = (changes: RoomSettings): void => {
+  if (!myPlayerId || roomData?.phase !== "lobby") return;
+  Object.assign(unsaved, changes, changes.maxPlayers === 2 ? { scoringMode: "cooperative" } : {});
+  settingsSave ??= flushSettings(ref(), myPlayerId, unsaved);
+  render();
+};
+
+/** One save at a time: taps made during a save go out together in the next one. */
+async function flushSettings(room: ReturnType<typeof ref>, pid: string, pending: RoomSettings): Promise<boolean> {
+  /* after leaving, `unsaved` belongs to another room */
+  const current = () => unsaved === pending;
+  let ok = true;
+  try {
+    while (ok && current() && Object.keys(pending).length) {
+      const batch = { ...pending };
+      ok = await configurePartyTransaction(db, room, pid, batch);
+      if (!ok || !current()) break;
+      if (roomData) roomData = { ...roomData, ...batch };
+      for (const key of Object.keys(batch) as (keyof RoomSettings)[]) if (pending[key] === batch[key]) delete pending[key];
+    }
+    if (!ok && current()) alert(t("Room settings have changed. Please try again.", "הגדרות החדר השתנו, נסו שוב."));
+  } catch (err) {
+    ok = false;
+    if (current()) alert(t("Failed: ", "שגיאה: ") + (err as Error).message);
+  }
+  if (current()) {
+    unsaved = {};
+    settingsSave = null;
+    if (roomData?.phase === "lobby") render();
+  }
+  return ok;
+}
+
+document.querySelectorAll<HTMLButtonElement>(".qpr-option").forEach((button) =>
+  button.addEventListener("click", () => saveSettings({ questionsPerPlayer: Number(button.dataset.value) })));
+document.querySelectorAll<HTMLButtonElement>("[data-capacity]").forEach((button) =>
+  button.addEventListener("click", () => saveSettings({ maxPlayers: Number(button.dataset.capacity) })));
+document.querySelectorAll<HTMLButtonElement>("[data-scoring]").forEach((button) =>
+  button.addEventListener("click", () => saveSettings({ scoringMode: button.dataset.scoring as ScoringMode })));
 
 ($("collective-toggle") as HTMLInputElement).addEventListener("change", async () => {
   if (!roomCode) return;
@@ -486,16 +526,6 @@ document.querySelectorAll<HTMLButtonElement>(".qpr-option").forEach((button) => 
 });
 
 /* ---------- render ---------- */
-
-document.querySelectorAll<HTMLButtonElement>("[data-capacity], [data-scoring]").forEach((button) => button.addEventListener("click", async () => {
-  if (!myPlayerId || !roomData || roomData.phase !== "lobby") return;
-  try {
-    const ok = await configurePartyTransaction(db, ref(), myPlayerId, button.dataset.capacity
-      ? { maxPlayers: Number(button.dataset.capacity) }
-      : { scoringMode: button.dataset.scoring as ScoringMode });
-    if (!ok) alert(t("Room settings have changed. Please try again.", "הגדרות החדר השתנו, נסו שוב."));
-  } catch (err) { alert(t("Failed: ", "שגיאה: ") + (err as Error).message); }
-}));
 
 function render() {
   if (!roomData) return;
@@ -630,12 +660,14 @@ const turnTargetsDone = (d: RoomData): boolean => {
 
 function renderLobby() {
   show("lobby");
+  const room: RoomData = { ...roomData!, ...unsaved };
+  $("party-settings").setAttribute("aria-busy", String(settingsSave !== null));
   $("lobby-departure").hidden = !lobbyDeparture;
   $("lobby-departure").textContent = lobbyDeparture ? t(`${lobbyDeparture} left the party.`, `${lobbyDeparture} עזב את המשחק.`) : "";
-  $("lobby-code").textContent = roomData!.code;
+  $("lobby-code").textContent = room.code;
   const list = $("lobby-players");
-  const players = Object.values(roomData!.players);
-  const capacity = roomData!.maxPlayers ?? 2;
+  const players = Object.values(room.players);
+  const capacity = room.maxPlayers ?? 2;
   const signature = JSON.stringify([getLang(), myPlayerId, players, capacity]);
   if (list.dataset.players !== signature) {
     const previousIds = new Set(Array.from(list.querySelectorAll<HTMLElement>("[data-player]")).map((row) => row.dataset.player));
@@ -670,10 +702,10 @@ function renderLobby() {
     }
     list.dataset.players = signature;
   }
-  const n = Object.values(roomData!.players).length;
-  const isHost = roomData!.host === myPlayerId;
-  const partyFlow = usesPartyFlow(roomData!);
-  const competitive = roomData!.scoringMode === "competitive";
+  const n = Object.values(room.players).length;
+  const isHost = room.host === myPlayerId;
+  const partyFlow = usesPartyFlow(room);
+  const competitive = room.scoringMode === "competitive";
   const minimumPlayers = competitive ? 3 : 2;
   $("party-settings").hidden = !isHost;
   document.querySelectorAll<HTMLButtonElement>("[data-capacity]").forEach((button) => {
@@ -681,7 +713,7 @@ function renderLobby() {
     button.disabled = Number(button.dataset.capacity) < n;
   });
   document.querySelectorAll<HTMLButtonElement>("[data-scoring]").forEach((button) => {
-    button.setAttribute("aria-pressed", String(button.dataset.scoring === (roomData!.scoringMode ?? "cooperative")));
+    button.setAttribute("aria-pressed", String(button.dataset.scoring === (room.scoringMode ?? "cooperative")));
     button.disabled = button.dataset.scoring === "competitive" && capacity < 3;
   });
   $("competitive-note").hidden = capacity >= 3;
@@ -697,7 +729,7 @@ function renderLobby() {
   start.textContent = n < minimumPlayers ? t(`Waiting for ${minimumPlayers - n} more…`, `מחכים לעוד ${minimumPlayers - n}…`) : t("Start game", "התחל משחק");
   $("lobby-waiting").hidden = n >= minimumPlayers;
   $("lobby-note").hidden = isHost || n < minimumPlayers;
-  const qpr = roomData!.questionsPerPlayer ?? DEFAULT_QUESTIONS_PER_PLAYER;
+  const qpr = room.questionsPerPlayer ?? DEFAULT_QUESTIONS_PER_PLAYER;
   const previewPlayers = Math.max(minimumPlayers, n);
   $("qpr-total").textContent = t(`${qpr} clues each · ${qpr * previewPlayers} questions for ${previewPlayers} players`, `${qpr} רמזים לכל שחקן · ${qpr * previewPlayers} שאלות ל־${previewPlayers} שחקנים`);
   if (isHost) {
@@ -714,11 +746,11 @@ function renderLobby() {
     $("lobby-qpr").hidden = false;
     $("lobby-qpr").textContent = t(`Clues per player: ${qpr}`, `רמזים לכל שחקן: ${qpr}`);
   }
-  const cats = roomData!.categories?.length ? roomData!.categories : null;
+  const cats = room.categories?.length ? room.categories : null;
   $("lobby-cats").textContent = cats
     ? t(`${cats.length} categories selected`, `${cats.length} קטגוריות נבחרו`)
     : t("All categories — surprise me", "כל הקטגוריות — בהפתעה");
-  const collective = roomData!.collective ?? true;
+  const collective = room.collective ?? true;
   if (isHost) {
     const toggle = $("collective-toggle") as HTMLInputElement;
     if (document.activeElement !== toggle) toggle.checked = collective;
@@ -822,6 +854,7 @@ const celebrate = (key: string, el: HTMLElement, big: boolean): boolean => {
 /* ---------- game ---------- */
 
 onTap("btn-start", async () => {
+  if (settingsSave && !(await settingsSave)) return;
   if (!roomData) return;
   if (roomData.questionsPerPlayer === undefined) {
     const saved = await configurePartyTransaction(db, ref(), myPlayerId!, { questionsPerPlayer: DEFAULT_QUESTIONS_PER_PLAYER });

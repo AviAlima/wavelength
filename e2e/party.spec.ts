@@ -28,6 +28,7 @@ for (const mode of ["cooperative", "competitive"] as const) {
       await expect(host.locator(`[data-capacity="${size}"]`)).toHaveAttribute("aria-pressed", "true");
       await host.locator(`[data-scoring="${mode}"]`).click();
       await expect(host.locator(`[data-scoring="${mode}"]`)).toHaveAttribute("aria-pressed", "true");
+      await expect(host.locator("#party-settings")).toHaveAttribute("aria-busy", "false");
       await Promise.all(pages.slice(1).map((p) => joinRoom(p, code!)));
       await expect(host.locator(".player-row")).toHaveCount(size);
       await expect(host.locator('[data-capacity="2"]')).toBeDisabled();
@@ -99,12 +100,11 @@ for (const mode of ["cooperative", "competitive"] as const) {
         await expect(host.locator("#party-progress")).toContainText("Round 2");
       }
     } finally {
-      if (code) await deleteRoom(code);
       await Promise.all(contexts.map((ctx) => ctx.close()));
+      if (code) await deleteRoom(code);
     }
   });
 }
-
 test("competitive requires three actual players and resets when room size becomes two", async ({ browser }) => {
   const contexts = await Promise.all(Array.from({ length: 3 }, () => browser.newContext()));
   const pages = await Promise.all(contexts.map((ctx) => ctx.newPage()));
@@ -132,7 +132,41 @@ test("competitive requires three actual players and resets when room size become
     await joinRoom(pages[2], code);
     await expect(host.locator("#btn-start")).toBeEnabled();
   } finally {
-    if (code) await deleteRoom(code);
     await Promise.all(contexts.map((ctx) => ctx.close()));
+    if (code) await deleteRoom(code);
+  }
+});
+
+test("room settings respond before the server does, and a failed save restores the old choice", async ({ page }) => {
+  let code: string | undefined;
+  try {
+    await openHome(page, "Avi");
+    code = await createRoom(page);
+    let refuse = false;
+    await page.route(/documents:(commit|batchGet)/, async (route) => {
+      await new Promise((r) => setTimeout(r, 1500));
+      if (refuse) await route.fulfill({ status: 403, contentType: "application/json", body: '{"error":{"code":403,"status":"PERMISSION_DENIED","message":"no"}}' });
+      else await route.continue();
+    });
+    const pressed = (selector: string) => expect(page.locator(selector)).toHaveAttribute("aria-pressed", "true", { timeout: 400 });
+    await page.click('[data-capacity="4"]');
+    await pressed('[data-capacity="4"]');
+    await page.click('[data-scoring="competitive"]');
+    await pressed('[data-scoring="competitive"]');
+    await page.click('.qpr-option[data-value="5"]');
+    await pressed('.qpr-option[data-value="5"]');
+    await expect(page.locator("#party-settings")).toHaveAttribute("aria-busy", "false", { timeout: 15000 });
+    const saved = (await (await fetch(roomUrl(code))).json()).fields;
+    expect([Number(saved.maxPlayers.integerValue), saved.scoringMode.stringValue, Number(saved.questionsPerPlayer.integerValue)]).toEqual([4, "competitive", 5]);
+
+    refuse = true;
+    const failed = page.waitForEvent("dialog").then((d) => d.accept());
+    await page.click('[data-capacity="6"]');
+    await pressed('[data-capacity="6"]');
+    await failed;
+    await expect(page.locator('[data-capacity="4"]')).toHaveAttribute("aria-pressed", "true");
+  } finally {
+    await page.close();
+    if (code) await deleteRoom(code);
   }
 });
